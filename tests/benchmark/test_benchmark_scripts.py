@@ -21,6 +21,19 @@ def test_model_name_from_location_keeps_non_oasis_github_repo_name():
     assert model_name_from_location("https://github.com/someorg/mymodel") == "mymodel"
 
 
+def test_model_name_from_location_names_a_github_folder_after_repo_and_folder():
+    """A model from a shared repository keeps the repo name in full, so it never shares a
+    standalone repository model's name (and stored baselines), and the ref isn't in it.
+    """
+    assert model_name_from_location("https://github.com/my-org/models/tree/main/flood") == "models-flood"
+    assert model_name_from_location("https://github.com/org/models/tree/v1.0/flood/uk/") == "models-uk"
+
+
+def test_model_name_from_location_rejects_a_shortened_commit_before_anything_runs():
+    with pytest.raises(OasisAlpacaConfigError):
+        model_name_from_location("https://github.com/my-org/models/tree/0123abc/flood")
+
+
 def test_model_name_from_location_uses_last_segment_for_s3():
     assert model_name_from_location("s3://bucket/path/to/model") == "model"
 

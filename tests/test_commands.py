@@ -3,6 +3,7 @@ from alpaca.commands import (
     oasislmf_install_commands,
     download_from_s3_commands,
     download_from_github_commands,
+    github_folder_link,
     upload_to_s3_commands,
     download_only_important_command,
     model_requirements_commands
@@ -134,6 +135,54 @@ def test_download_from_github_raises_without_a_repo_name():
     """A link with no repository would otherwise fail on an index that isn't there."""
     with pytest.raises(OasisAlpacaConfigError):
         download_from_github_commands("https://github.com/OasisLMF")
+
+
+FULL_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_github_folder_link_splits_repo_ref_and_folder():
+    """A folder link names the repository to clone, the ref to fetch and the folder to keep."""
+    assert github_folder_link(f"https://github.com/my-org/models/tree/{FULL_COMMIT}/flood/") == {
+        "repo_url": "https://github.com/my-org/models", "repo": "models", "ref": FULL_COMMIT,
+        "folder": "flood",
+    }
+
+
+def test_github_folder_link_keeps_nested_folders():
+    assert github_folder_link("https://github.com/org/models/tree/main/flood/uk")["folder"] == "flood/uk"
+
+
+def test_github_folder_link_is_none_for_other_locations():
+    """A whole repository or an S3 location isn't a folder link."""
+    for link in ["https://github.com/my-org/flood", "https://github.com/my-org/flood.git",
+                 "git@github.com:my-org/flood.git", "s3://bucket/tree/main/model"]:
+        assert github_folder_link(link) is None
+
+
+@pytest.mark.parametrize("link", [
+    "https://github.com/my-org/models/tree/0123abc/flood",
+    "https://github.com/my-org/models/tree/main/../secrets",
+    "https://github.com/my-org/models/tree/main/",
+    "https://github.com/my-org/models/tree/main",
+    "https://github.com/my-org/models/tree/main/fl'ood",
+])
+def test_github_folder_link_rejects_links_it_cant_fetch(link):
+    """A shortened commit can't be fetched; a folder must be inside the repo and safe to quote."""
+    with pytest.raises(OasisAlpacaConfigError):
+        github_folder_link(link)
+
+
+def test_download_from_github_folder_fetches_only_that_folder_at_the_ref():
+    """A folder link fetches one commit and one folder, checks it's there and moves its contents in."""
+    commands = download_from_github_commands(f"https://github.com/my-org/models/tree/{FULL_COMMIT}/storm")
+    assert "git -C _alpaca_model_repo remote add origin https://github.com/my-org/models" in commands
+    assert "git -C _alpaca_model_repo sparse-checkout set 'storm'" in commands
+    assert f"git -C _alpaca_model_repo fetch -q --depth 1 --filter=blob:none origin '{FULL_COMMIT}'" in commands
+    assert commands.index("git -C _alpaca_model_repo checkout -q FETCH_HEAD") < len(commands) - 3
+    assert commands[-3].startswith("test -d '_alpaca_model_repo/storm' || ")
+    assert commands[-2] == "find '_alpaca_model_repo/storm' -mindepth 1 -maxdepth 1 -exec mv -t . {} +"
+    assert commands[-1] == "rm -rf _alpaca_model_repo"
+    assert not any(command.startswith("git clone") for command in commands)
 
 
 def test_upload_to_s3_creates_bucket_if_needed():

@@ -76,21 +76,100 @@ def download_from_s3_commands(s3_link):
     return commands
 
 
+GITHUB_FOLDER_LINK = re.compile(r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/tree/(?P<ref>[^/]+)(?:/(?P<folder>.*))?$")
+FOLDER_CLONE_DIR = "_alpaca_model_repo"
+
+
+def github_folder_link(link):
+    """Split a link to a folder in a GitHub repository into its parts.
+
+    A folder link is what GitHub shows when browsing a folder, such as
+    'https://github.com/my-org/models/tree/main/flood', and lets one repository
+    hold several models. The ref can be a branch, a tag or a full commit hash, but not one
+    with a '/' in it, as the link can't say where such a ref ends and the folder begins.
+
+    Args:
+        link: A REPO_LOCATION or REPO_LOCATIONS entry.
+
+    Returns:
+        dict or None: 'repo_url' (the repository to clone), 'repo' (its name), 'ref' and
+            'folder' (the path inside the repository, without slashes at either end), or
+            None when the link isn't a GitHub folder link.
+
+    Raises:
+        OasisAlpacaConfigError: If the ref is a shortened commit hash, which GitHub won't
+            fetch on its own, the ref or folder holds a quote, or the folder steps outside
+            the repository.
+    """
+    match = GITHUB_FOLDER_LINK.match(link.strip())
+    if not match:
+        return None
+    ref = match["ref"]
+    folder = (match["folder"] or "").strip("/")
+    if re.fullmatch(r"[0-9a-f]{7,39}", ref):
+        raise OasisAlpacaConfigError(
+            f"REPO_LOCATION '{link}' pins a shortened commit '{ref}': use the full 40-character commit hash, "
+            f"a tag or a branch, as GitHub only fetches a commit by its full hash"
+        )
+    if "'" in ref + folder:
+        raise OasisAlpacaConfigError(f"REPO_LOCATION '{link}' has a quote in its ref or folder, which isn't supported")
+    if not folder or ".." in folder.split("/"):
+        raise OasisAlpacaConfigError(f"REPO_LOCATION '{link}' doesn't name a folder inside the repository")
+    repo = re.sub(r"\.git$", "", match["repo"])
+    return {"repo_url": f"https://github.com/{match['owner']}/{repo}", "repo": repo, "ref": ref, "folder": folder}
+
+
+def download_github_folder_commands(folder_link):
+    """Generate commands to fetch one folder of a GitHub repository at a ref.
+
+    Fetches only that commit (no history) and only the files in the folder, so a model in a
+    repository of many models downloads just itself, then moves the folder's contents to the
+    current directory, as for a whole repository.
+
+    Args:
+        folder_link: Parts of the link, as returned by github_folder_link.
+
+    Returns:
+        list[str]: Shell commands to execute.
+    """
+    repo = FOLDER_CLONE_DIR
+    folder = f"{repo}/{folder_link['folder']}"
+    return [
+        f"rm -rf {repo}",
+        f"git init -q {repo}",
+        f"git -C {repo} remote add origin {folder_link['repo_url']}",
+        f"git -C {repo} sparse-checkout init --cone",
+        f"git -C {repo} sparse-checkout set '{folder_link['folder']}'",
+        f"git -C {repo} fetch -q --depth 1 --filter=blob:none origin '{folder_link['ref']}'",
+        f"git -C {repo} checkout -q FETCH_HEAD",
+        f"test -d '{folder}' || {{ echo \"No folder '{folder_link['folder']}' in {folder_link['repo_url']} "
+        f"at {folder_link['ref']}\"; exit 1; }}",
+        f"find '{folder}' -mindepth 1 -maxdepth 1 -exec mv -t . {{}} +",
+        f"rm -rf {repo}",
+    ]
+
+
 def download_from_github_commands(github_link):
     """Generate commands to clone a model repository from GitHub.
 
     Clones the repository and moves its contents to the current directory.
-    Only works with public repositories (no authentication).
+    Only works with public repositories (no authentication). A link to a folder in a
+    repository fetches just that folder, see github_folder_link.
 
     Args:
-        github_link: GitHub repository URL (e.g., 'https://github.com/org/repo').
+        github_link: GitHub repository URL (e.g., 'https://github.com/org/repo'), or a
+            folder link (e.g., 'https://github.com/org/repo/tree/main/Model').
 
     Returns:
         list[str]: Shell commands to execute.
 
     Raises:
-        OasisAlpacaConfigError: If no repository name can be read from the link.
+        OasisAlpacaConfigError: If no repository name can be read from the link, or a
+            folder link can't be used (see github_folder_link).
     """
+    folder_link = github_folder_link(github_link)
+    if folder_link:
+        return download_github_folder_commands(folder_link)
     segments = [segment for segment in urlparse(github_link).path.split("/") if segment]
     if len(segments) < 2:
         raise OasisAlpacaConfigError(f"Could not read a repository name from REPO_LOCATION '{github_link}'")
