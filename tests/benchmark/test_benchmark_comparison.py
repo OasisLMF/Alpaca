@@ -188,7 +188,7 @@ def test_build_comparison_report_passes_when_identical(tmp_path):
 
     report = build_comparison_report(tmp_path / "baseline", tmp_path / "comparison")
 
-    assert report == {"status": "pass", "different_files": []}
+    assert report == {"status": "pass", "different_files": [], "only_in_reference": [], "only_in_target": [], "matching_files": 1}
 
 
 def test_build_comparison_report_fails_when_different(tmp_path):
@@ -199,7 +199,8 @@ def test_build_comparison_report_fails_when_different(tmp_path):
 
     report = build_comparison_report(tmp_path / "baseline", tmp_path / "comparison")
 
-    assert report == {"status": "fail", "different_files": ["gul_summary.csv", "summary.csv"]}
+    assert report == {"status": "fail", "different_files": ["gul_summary.csv", "summary.csv"], "only_in_reference": [], "only_in_target": [],
+                      "matching_files": 0}
 
 
 def test_build_comparison_report_passes_within_custom_tolerance(tmp_path):
@@ -210,7 +211,7 @@ def test_build_comparison_report_passes_within_custom_tolerance(tmp_path):
 
     report = build_comparison_report(tmp_path / "baseline", tmp_path / "comparison", relative_tolerance=0.01)
 
-    assert report == {"status": "pass", "different_files": []}
+    assert report == {"status": "pass", "different_files": [], "only_in_reference": [], "only_in_target": [], "matching_files": 1}
 
 
 def test_build_comparison_reports_compares_every_target_against_the_reference(tmp_path):
@@ -227,8 +228,9 @@ def test_build_comparison_reports_compares_every_target_against_the_reference(tm
         "reference": "PiWind 2.4.9",
         "status": "fail",
         "comparisons": [
-            {"target": "PiWind 2.5.6", "status": "pass", "different_files": []},
-            {"target": "PiWind 2.3.3", "status": "fail", "different_files": ["summary.csv"]},
+            {"target": "PiWind 2.5.6", "status": "pass", "different_files": [], "only_in_reference": [], "only_in_target": [], "matching_files": 1},
+            {"target": "PiWind 2.3.3", "status": "fail", "different_files": ["summary.csv"], "only_in_reference": [], "only_in_target": [],
+             "matching_files": 0},
         ],
     }
 
@@ -248,7 +250,9 @@ def test_build_comparison_reports_handles_a_single_target(tmp_path):
 
     report = build_comparison_reports(("PiWind 2.4.9", tmp_path / "fastest"), [("PiWind 2.5.6", tmp_path / "other")])
 
-    assert report["comparisons"] == [{"target": "PiWind 2.5.6", "status": "fail", "different_files": ["summary.csv"]}]
+    assert report["comparisons"] == [{"target": "PiWind 2.5.6", "status": "fail", "different_files": ["summary.csv"],
+                                      "only_in_reference": [], "only_in_target": [],
+                                      "matching_files": 0}]
 
 
 def test_build_comparison_reports_passes_with_nothing_to_compare(tmp_path):

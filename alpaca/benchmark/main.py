@@ -9,7 +9,7 @@ from alpaca.benchmark.executor import run_benchmark_targets
 from alpaca.benchmark.failure import describe_failure
 from alpaca.benchmark.manifest import manifest_differences, read_manifest
 from alpaca.benchmark.memory import summarise_repeat_memory
-from alpaca.benchmark.comparison import build_comparison_reports, resolve_relative_tolerance
+from alpaca.benchmark.comparison import build_comparison_reports, files_changed, resolve_relative_tolerance
 from alpaca.benchmark.releases import resolve_latest_versions
 from alpaca.benchmark.report import build_report_text, run_name, write_report
 from alpaca.benchmark.s3_baseline import (
@@ -182,7 +182,7 @@ def _check_repeat_outputs(targets, results, relative_tolerance):
     """Check each repeated live run's repeats all produced the same output as its first run.
 
     Repeats are the same model, inputs and OasisLMF install on the same instance, so their
-    outputs should match exactly (or within COMPARISON_TOLERANCE). One that doesn't means the
+    outputs should match exactly (or within COMPARISON_TOLERANCE), file names included. One that doesn't means the
     model's results vary from run to run, which is worth knowing whatever the timings say.
     Stored baselines are left out, as only a baseline's first run's output is stored.
 
@@ -205,7 +205,8 @@ def _check_repeat_outputs(targets, results, relative_tolerance):
             result["repeat_output_differences"] = [name for name, _ in repeats]
             continue
         result["repeat_output_differences"] = [
-            comparison["target"] for comparison in report["comparisons"] if comparison["status"] != "pass"
+            comparison["target"] for comparison in report["comparisons"]
+            if comparison["status"] != "pass" or files_changed(comparison)
         ]
         if result["repeat_output_differences"]:
             logger.warning(f"{run_name(result)}: {', '.join(result['repeat_output_differences'])} output differed from repeat 1")

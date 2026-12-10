@@ -131,14 +131,53 @@ def _csv_files_match(reference_path, target_path, relative_tolerance):
     return True
 
 
-def compare_output_dirs(reference_dir, target_dir, relative_tolerance=DEFAULT_RELATIVE_TOLERANCE):
-    """Compare every file in two OasisLMF run output directories.
+def classify_output_dirs(reference_dir, target_dir, relative_tolerance=DEFAULT_RELATIVE_TOLERANCE):
+    """Compare two OasisLMF run output directories, keeping changed content apart from changed file names.
 
-    Each pair of same-named files is checksummed first: a matching MD5 means the files are
+    Each file both runs wrote is checksummed first: a matching checksum means the files are
     byte-identical, so it's taken as a match without reading them again. Only on a checksum
     mismatch do CSV files get parsed and compared cell-by-cell with numeric tolerance (see
     _values_match) to tell a real difference apart from run-to-run rounding noise; every
-    other file with a checksum mismatch is reported as different outright.
+    other file with a checksum mismatch is reported as different outright. A file only one run
+    wrote can't be compared, so it's listed on its own: an OasisLMF release that renames or
+    replaces an output file (2.5.10 swapped ri_inuring_priority_output_levels.json for
+    reins_output_levels_summary.json) hasn't changed any numbers.
+
+    Args:
+        reference_dir: The reference target's output directory (see find_output_dir).
+        target_dir: The compared target's output directory.
+        relative_tolerance: Relative tolerance for numeric CSV cells, see resolve_relative_tolerance.
+
+    Returns:
+        dict: 'different_files' (files both runs wrote whose content doesn't match, beyond
+            tolerance for CSVs), 'only_in_reference' and 'only_in_target' (files just one run
+            wrote), each a sorted list of names, and 'matching_files', how many files both runs
+            wrote with the same content.
+    """
+    reference_files = {path.name: path for path in Path(reference_dir).iterdir() if path.is_file()}
+    target_files = {path.name: path for path in Path(target_dir).iterdir() if path.is_file()}
+
+    different = set()
+    shared = set(reference_files) & set(target_files)
+    for name in shared:
+        reference_path, target_path = reference_files[name], target_files[name]
+        if _file_checksum(reference_path) == _file_checksum(target_path):
+            continue
+
+        matches = name.lower().endswith(".csv") and _csv_files_match(reference_path, target_path, relative_tolerance)
+        if not matches:
+            different.add(name)
+
+    return {
+        "different_files": sorted(different),
+        "only_in_reference": sorted(set(reference_files) - shared),
+        "only_in_target": sorted(set(target_files) - shared),
+        "matching_files": len(shared) - len(different),
+    }
+
+
+def compare_output_dirs(reference_dir, target_dir, relative_tolerance=DEFAULT_RELATIVE_TOLERANCE):
+    """Compare every file in two OasisLMF run output directories, see classify_output_dirs.
 
     Args:
         reference_dir: The reference target's output directory (see find_output_dir).
@@ -150,20 +189,8 @@ def compare_output_dirs(reference_dir, target_dir, relative_tolerance=DEFAULT_RE
             because their content doesn't match (beyond tolerance, for CSVs) or because a
             file is present in only one of them. Empty if every file matches.
     """
-    reference_files = {path.name: path for path in Path(reference_dir).iterdir() if path.is_file()}
-    target_files = {path.name: path for path in Path(target_dir).iterdir() if path.is_file()}
-
-    different = set(reference_files) ^ set(target_files)
-    for name in set(reference_files) & set(target_files):
-        reference_path, target_path = reference_files[name], target_files[name]
-        if _file_checksum(reference_path) == _file_checksum(target_path):
-            continue
-
-        matches = name.lower().endswith(".csv") and _csv_files_match(reference_path, target_path, relative_tolerance)
-        if not matches:
-            different.add(name)
-
-    return sorted(different)
+    classified = classify_output_dirs(reference_dir, target_dir, relative_tolerance)
+    return sorted(classified["different_files"] + classified["only_in_reference"] + classified["only_in_target"])
 
 
 def build_comparison_report(reference_result_directory, target_result_directory, relative_tolerance=DEFAULT_RELATIVE_TOLERANCE):
@@ -177,19 +204,21 @@ def build_comparison_report(reference_result_directory, target_result_directory,
         relative_tolerance: Relative tolerance for numeric CSV cells, see resolve_relative_tolerance.
 
     Returns:
-        dict: {'status': 'pass' or 'fail', 'different_files': sorted list of file names
-            that differ between the two runs' output directories, empty when 'pass'}.
+        dict: classify_output_dirs' 'different_files', 'only_in_reference', 'only_in_target'
+            and 'matching_files', plus 'status': 'pass' when no file both runs wrote differs,
+            even if a file was added, removed or renamed (the run finished and its numbers
+            match; the report lists the file changes), otherwise 'fail'. Two runs with no file
+            in common fail, as nothing could be checked.
 
     Raises:
         OasisAlpacaError: If either directory has no 'output' directory under it.
     """
     reference_output = find_output_dir(reference_result_directory)
     target_output = find_output_dir(target_result_directory)
-    different_files = compare_output_dirs(reference_output, target_output, relative_tolerance)
-    return {
-        "status": "pass" if not different_files else "fail",
-        "different_files": different_files,
-    }
+    classified = classify_output_dirs(reference_output, target_output, relative_tolerance)
+    nothing_shared = classified["matching_files"] == 0 and (classified["only_in_reference"] or classified["only_in_target"])
+    passed = not classified["different_files"] and not nothing_shared
+    return {"status": "pass" if passed else "fail", **classified}
 
 
 def build_comparison_reports(reference, targets, relative_tolerance=DEFAULT_RELATIVE_TOLERANCE):
@@ -221,21 +250,45 @@ def build_comparison_reports(reference, targets, relative_tolerance=DEFAULT_RELA
     }
 
 
+def files_changed(report):
+    """Say whether a comparison found a file only one of the two runs wrote.
+
+    Args:
+        report: dict as returned by build_comparison_report.
+
+    Returns:
+        bool: True when either run wrote a file the other didn't.
+    """
+    return bool(report.get("only_in_reference") or report.get("only_in_target"))
+
+
 def format_comparison_report(report):
     """Format a comparison report for display.
 
     Args:
         report: dict as returned by build_comparison_report, with 'status' and
-            'different_files' keys.
+            'different_files' keys, and the 'only_in_reference'/'only_in_target' lists and
+            'matching_files' count when the file names were compared.
 
     Returns:
-        str: 'PASS:\\nOutputs identical' when the outputs match, otherwise
-            'FAIL:\\nFiles different:' followed by a bulleted list of file names.
+        str: 'PASS:\\nOutputs identical' when every file matches. When the files both runs wrote
+            match but a file was added or removed, 'PASS:' and how many files match, then an
+            'Output files changed' block naming them. Otherwise 'FAIL:\\nFiles different:'
+            followed by a bulleted list of file names, then any added or removed files.
     """
+    lines = []
     if report["status"] == "pass":
-        return "PASS:\nOutputs identical"
-    lines = ["FAIL:", "Files different:"]
-    lines.extend(f"- {name}" for name in report["different_files"])
+        if not files_changed(report):
+            return "PASS:\nOutputs identical"
+        count = report["matching_files"]
+        lines.extend(["PASS:", f"All {count} output {'file' if count == 1 else 'files'} both runs wrote match"])
+    else:
+        lines.extend(["FAIL:", "Files different:"])
+        lines.extend(f"- {name}" for name in report["different_files"])
+    if files_changed(report):
+        lines.append("Output files changed (an OasisLMF release can rename or replace a file):")
+        lines.extend(f"- no longer written: {name}" for name in report["only_in_reference"])
+        lines.extend(f"- new: {name}" for name in report["only_in_target"])
     return "\n".join(lines)
 
 

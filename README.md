@@ -497,6 +497,11 @@ any failed runs, then one section per model (and test) containing:
   allowing numbers to differ by up to `COMPARISON_TOLERANCE` (relative, default `0.005`, i.e.
   0.5%), since sampling means two runs rarely give byte-identical losses. Any other
   difference, or a file only one run has, is reported.
+* **Renamed output files**: a file only one run wrote doesn't fail the comparison on its own.
+  If every file both runs wrote matches, the result is `PASS`, followed by an
+  `Output files changed` list (`no longer written: ...`, `new: ...`), as when OasisLMF 2.5.10
+  replaced `ri_inuring_priority_output_levels.json` with `reins_output_levels_summary.json`.
+  Repeats of one run (`REPEATS`) must still write the same files.
 * **Like-for-like check**: see below.
 
 Peak memory is the most the whole instance had in use while the model ran (see

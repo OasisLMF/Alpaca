@@ -240,8 +240,9 @@ def test_main_compares_every_other_target_against_the_fastest(mock_model_main, t
     report = _group_for(output, "PiWind")["report"]
     assert report["reference"] == "PiWind 2.4.9"
     assert report["comparisons"] == [
-        {"target": "PiWind 2.3.3", "status": "pass", "different_files": []},
-        {"target": "PiWind 2.5.6", "status": "fail", "different_files": ["summary.csv"]},
+        {"target": "PiWind 2.3.3", "status": "pass", "different_files": [], "only_in_reference": [], "only_in_target": [], "matching_files": 1},
+        {"target": "PiWind 2.5.6", "status": "fail", "different_files": ["summary.csv"], "only_in_reference": [], "only_in_target": [],
+         "matching_files": 0},
     ]
 
 
