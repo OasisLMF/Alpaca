@@ -1,3 +1,4 @@
+from alpaca.commands import github_folder_link
 from alpaca.exceptions import OasisAlpacaConfigError
 from urllib.parse import urlparse
 import logging
@@ -16,14 +17,28 @@ def model_name_from_location(location):
     Args:
         location: S3 URI (e.g., 's3://bucket/path') or GitHub URL
             (e.g., 'https://github.com/OasisLMF/OasisPiWind').
+            A link to a folder in a GitHub repository also works, see
+            alpaca.commands.github_folder_link.
 
     Returns:
         str: The final path segment of the location. For GitHub repos, a leading
             'Oasis' is stripped (e.g. 'OasisPiWind' -> 'PiWind'), as that prefix is
-            on nearly every model repo and adds nothing to a benchmark plan.
+            on nearly every model repo and adds nothing to a benchmark plan. A folder
+            link gives '{repo}-{folder}' with the repository name in full (e.g.
+            'models-flood'), so a model from a shared repository never takes the
+            name, and so the stored baselines, of a standalone repository's model. The
+            ref isn't part of the name, so moving the pin keeps comparing against the
+            same baselines.
+
+    Raises:
+        OasisAlpacaConfigError: If a folder link can't be used, see
+            alpaca.commands.github_folder_link.
     """
     if location.startswith("s3://"):
         return location.rstrip("/").split("/")[-1]
+    folder_link = github_folder_link(location)
+    if folder_link:
+        return f"{folder_link['repo']}-{folder_link['folder'].split('/')[-1]}"
     if "github.com" in location:
         repo_name = re.split(r"[/.]", urlparse(location).path)[2]
         return re.sub(r"^Oasis", "", repo_name) or repo_name

@@ -343,6 +343,29 @@ only ever compared with the same test: `test_1` at 2.5.5 against `test_1` at 2.5
 against `test_2`. The report has one section per test. Test names are case-sensitive and must
 match the directory names exactly.
 
+### Models in a shared repository
+
+When one GitHub repository holds several models, each in its own folder, give the folder's link
+as GitHub shows it, with a commit, tag or branch after `tree/`:
+
+```json
+"REPO_LOCATIONS": [
+    "https://github.com/my-org/models/tree/0123456789abcdef0123456789abcdef01234567/flood",
+    "https://github.com/my-org/models/tree/0123456789abcdef0123456789abcdef01234567/storm"
+],
+"TESTS": ["test_1"]
+```
+
+The instance fetches only that folder at that commit, not the whole repository or its history,
+and the folder is then the model's top level, so `TESTS` and `PATH_TO_OASISLMF_JSON` are read
+from inside it. The model is named after the repository and folder, here `models-flood`,
+so it never shares a name, or stored baselines, with a model that has a repository of its own.
+The commit isn't part of the name: moving the pin keeps comparing against the same baselines.
+
+Pin a commit for regular benchmarks, so the model data only changes when you move the pin.
+Use the full 40-character hash (GitHub won't fetch a shortened one); a branch whose name holds
+a `/` can't be used, as the link can't show where it ends.
+
 ### Sharing an instance between tests
 
 By default each target gets its own instance. Setting `"TESTS_PER_INSTANCE": "shared"` runs
