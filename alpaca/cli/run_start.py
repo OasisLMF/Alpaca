@@ -1,7 +1,7 @@
 from alpaca.model.main import main as model_main
 from alpaca.pytest.main import main as pytest_main
 from alpaca.api.main import main as api_main
-from alpaca.benchmark.main import benchmark_failed, main as benchmark_main
+from alpaca.benchmark.main import CHANGED, EXIT_STATUSES, FAILED, PASSED, benchmark_outcome, main as benchmark_main
 from alpaca.benchmark.report import run_name
 
 import sys
@@ -34,16 +34,27 @@ def run_api(args):
 
 
 def run_benchmark(args):
-    """Runs a benchmark with args[0] as config file, exiting with status 1 if any run or comparison failed."""
+    """Runs a benchmark with args[0] as config file.
+
+    Exits with status 1 if any run failed (or a repeated run's repeats differed), or 3 if every
+    run worked but some outputs changed, so a scheduler can tell the two apart (see
+    alpaca.benchmark.main.benchmark_outcome).
+    """
     if len(args) == 0 or args[0] in HELP_ARGS:
         print("Usage: 'alpaca benchmark <config.json>'")
     else:
         output = benchmark_main(args[0])
-        if benchmark_failed(output):
+        outcome = benchmark_outcome(output)
+        if outcome == FAILED:
             print("Benchmark finished with failures: see the report above.")
             print_failure_details(output)
-            print("Exiting with status 1.")
-            sys.exit(1)
+        elif outcome == CHANGED:
+            print("Benchmark finished: every run worked, but some outputs changed. See the report above.")
+            if output.get("report_path"):
+                print(f"Full report: {output['report_path']}")
+        if outcome != PASSED:
+            print(f"Exiting with status {EXIT_STATUSES[outcome]}.")
+            sys.exit(EXIT_STATUSES[outcome])
 
 
 def print_failure_details(output):
