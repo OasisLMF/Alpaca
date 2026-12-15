@@ -142,6 +142,30 @@ def _memory_summary(result, baseline, any_memory):
     return ""
 
 
+def _format_reruns(results):
+    """List the runs that were rerun for being too far from their stored baseline's time, or [] if none were.
+
+    Each line gives the first run's time and change, and whether the rerun is what's reported
+    (see alpaca.benchmark.executor._rerun_if_far_off), followed by a blank line.
+    """
+    reruns = [result for result in results if result.get("rerun")]
+    if not reruns:
+        return []
+    threshold = reruns[0]["rerun"]["threshold"]
+    lines = [f"Reruns (more than {threshold:g}% either way from the stored baseline's time, so run once more on the same "
+             f"instance):"]
+    for result in reruns:
+        rerun = result["rerun"]
+        first = f"first run {format_runtime(round(rerun['first_seconds']))} ({rerun['first_change']:+.1f}% vs baseline)"
+        if rerun["rerun_failed"]:
+            lines.append(f"- {run_name(result)}: {first}; the rerun failed, so the first run is reported")
+        else:
+            lines.append(f"- {run_name(result)}: {first}; the rerun is reported above, the first run is kept in "
+                         f"{rerun['first_run_directory']}")
+    lines.append("")
+    return lines
+
+
 def _precise_runtime(result):
     """A run's model runtime before rounding, so its change matches the timing table's."""
     return result["step_timings"].get(MODEL_RUNTIME_STEP, result["runtime_seconds"])
@@ -236,6 +260,8 @@ def build_report_text(results, comparison_groups, colour=False):
             line = f"- {run_name(result)}: {result['status']} ({runtime}{memory})"
             lines.append(green(line) if colour and result is fastest else line)
     lines.append("")
+
+    lines.extend(_format_reruns(results))
 
     warned = [(result, memory_warnings(result.get("memory"))) for result in results]
     warned = [(result, warnings) for result, warnings in warned if warnings]

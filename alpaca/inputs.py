@@ -97,6 +97,13 @@ REPEATS = (
     "step's time and the range between repeats, so a real change can be told from run-to-run variation",
     1
 )
+RERUN_THRESHOLD = (
+    "RERUN_THRESHOLD",
+    "Percentage change in a benchmark run's time against its stored baseline (either way) above which the run is "
+    "repeated once on the same instance and the rerun reported in its place, so a one-off slow or fast run "
+    "isn't taken as a real change; 0 turns it off, and it doesn't apply with REPEATS above 1",
+    10.0
+)
 RESULT_DIRECTORY = ("RESULT_DIRECTORY", "Where to store results, s3 (s3://bucket) or local (./path/to/local)", "./runs")
 SECURITY_GROUP_ID = ("SECURITY_GROUP_ID", "Security group id of EC2 instance", "MySecurityGroup")
 SSH_MAX_RETRIES = ("SSH_MAX_RETRIES", "Maximum number of SSH-over-SSM connection attempts before timeout", 60)

@@ -5,18 +5,23 @@ from alpaca.benchmark.failure import describe_failure, missing_inputs, write_fai
 from alpaca.benchmark.manifest import write_manifest
 from alpaca.benchmark.memory import summarise_repeat_memory
 from alpaca.benchmark.scripts import group_name
-from alpaca.benchmark.timing import REPEATS_DIRECTORY, resolve_repeat_timings
+from alpaca.benchmark.timing import REPEATS_DIRECTORY, resolve_model_runtime, resolve_repeat_timings
 from alpaca.logging_context import log_target
 from alpaca.remote_controller import RemoteController
+from pathlib import Path
 
 import concurrent.futures
 import logging
+import re
+import shutil
 import time
 
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_TARGETS = 8
 SHARED_RUNS_DIRECTORY = "alpaca_tests"
+RERUN_DIRECTORY = "rerun"
+FIRST_RUN_SUFFIX = "-first-run"
 
 
 def _finish_target(run_config_entry, error, total_runtime_seconds, tests_per_instance):
@@ -156,9 +161,12 @@ def _run_shared_instance(entries):
     sharing = first.get("tests_per_instance", "separate")
     instance_name = f"{first['model']} {first['version']} (shared instance)" if sharing == "shared" else \
         f"{group_name(first['model'], first['test'])} {first['version']}"
+    run_config = first["run_config"]
+    if sharing == "shared" and len(entries) > 1:
+        run_config = {**run_config, "EC2_NAME": shared_instance_name(entries)}
     with log_target(instance_name):
         try:
-            with RemoteController(first["run_config"], REQUIRED_CONFIG_MODEL, OPTIONAL_CONFIG_MODEL) as controller:
+            with RemoteController(run_config, REQUIRED_CONFIG_MODEL, OPTIONAL_CONFIG_MODEL) as controller:
                 controller.upload_model(first["run_config"]["REPO_LOCATION"])
                 for entry in entries:
                     results[entry["label"]] = _run_shared_test(controller, entry)
@@ -213,7 +221,100 @@ def _run_shared_test(controller, entry):
                 error = error or raised
             if error is not None:
                 break
-        return _finish_target(entry, error, round(time.monotonic() - start), entry.get("tests_per_instance", "separate"))
+        rerun = None
+        if error is None and repeats == 1 and entry.get("rerun_against"):
+            rerun = _rerun_if_far_off(controller, entry, base_directory)
+        result = _finish_target(entry, error, round(time.monotonic() - start), entry.get("tests_per_instance", "separate"))
+        if rerun is not None:
+            result["rerun"] = rerun
+        return result
+
+
+def runtime_change_percent(runtime_seconds, baseline_seconds):
+    """A runtime's signed change from a baseline's, in percent (negative is faster)."""
+    return (runtime_seconds - baseline_seconds) / baseline_seconds * 100
+
+
+def _rerun_if_far_off(controller, entry, base_directory):
+    """Run a target once more on its instance when its time is too far from its stored baseline's.
+
+    A run more than the threshold (RERUN_THRESHOLD) slower or faster than its baseline is run
+    again from a directory of its own, with the caches cleared as before, and the rerun is
+    what's reported: it's downloaded to the target's RESULT_DIRECTORY, where everything after
+    this (timings, output comparison, publishing) reads from, and the first run is kept beside
+    it in '<RESULT_DIRECTORY>-first-run' as evidence. A rerun that fails or can't be downloaded
+    puts the first run back, so it's reported as it would have been without one.
+
+    Args:
+        controller: The instance's RemoteController.
+        entry: The target, with 'rerun_against' set (see
+            alpaca.benchmark.main._set_rerun_baselines).
+        base_directory: The directory on the instance the first run ran from.
+
+    Returns:
+        dict or None: None when the run was close enough to its baseline not to rerun.
+            Otherwise {'baseline_seconds', 'first_seconds', 'first_change' (percent),
+            'threshold', 'first_run_directory', 'rerun_failed'}.
+    """
+    baseline = entry["rerun_against"]
+    result_directory = Path(entry["run_config"]["RESULT_DIRECTORY"])
+    first_seconds, _ = resolve_model_runtime(result_directory, None)
+    if first_seconds is None:
+        return None
+    change = runtime_change_percent(first_seconds, baseline["runtime_seconds"])
+    if abs(change) <= baseline["threshold"]:
+        return None
+
+    logger.info(f"Took {first_seconds:.0f}s, {change:+.1f}% against the baseline's {baseline['runtime_seconds']:.0f}s "
+                f"(more than {baseline['threshold']:g}% either way), so running it once more")
+    first_run_directory = result_directory.with_name(result_directory.name + FIRST_RUN_SUFFIX)
+    shutil.rmtree(first_run_directory, ignore_errors=True)
+    result_directory.rename(first_run_directory)
+    rerun_directory = f"{base_directory}/{RERUN_DIRECTORY}"
+    rerun_failed = False
+    try:
+        controller.run_commands(
+            shared_test_commands(entry["run_config"]["PATH_TO_OASISLMF_JSON"], rerun_directory), log_condition, check=True
+        )
+        controller.download_results(f"/home/ubuntu/{rerun_directory}/runs", str(result_directory))
+    except Exception:
+        logger.exception(f"The rerun of benchmark target '{entry['label']}' failed, so its first run is reported")
+        rerun_failed = True
+        shutil.rmtree(result_directory, ignore_errors=True)
+        first_run_directory.rename(result_directory)
+    return {
+        "baseline_seconds": baseline["runtime_seconds"], "first_seconds": first_seconds, "first_change": change,
+        "threshold": baseline["threshold"], "first_run_directory": None if rerun_failed else str(first_run_directory),
+        "rerun_failed": rerun_failed,
+    }
+
+
+def shared_instance_name(entries):
+    """Name an instance several tests share, e.g. 'Alpaca model 2.5.10 (tests 1-3)'.
+
+    Tests named test_<number> are listed by number, consecutive ones as a range ('tests 1-3',
+    'tests 1, 3'); any other names are listed as they are ('tests: wind, flood').
+
+    Args:
+        entries: The targets sharing the instance, as returned by build_benchmark_targets.
+
+    Returns:
+        str: The instance's EC2 Name tag.
+    """
+    first = entries[0]
+    tests = [entry["test"] for entry in entries]
+    numbers = [int(match[1]) for match in (re.fullmatch(r"test_(\d+)", test or "") for test in tests) if match]
+    if len(numbers) == len(tests):
+        runs = []
+        for number in sorted(set(numbers)):
+            if runs and number == runs[-1][1] + 1:
+                runs[-1][1] = number
+            else:
+                runs.append([number, number])
+        listed = "tests " + ", ".join(f"{low}" if low == high else f"{low}-{high}" for low, high in runs)
+    else:
+        listed = f"tests: {', '.join(tests)}"
+    return f"Alpaca {first['model']} {first['version']} ({listed})"
 
 
 def instance_groups(run_configs, tests_per_instance="separate"):
@@ -239,9 +340,14 @@ def instance_groups(run_configs, tests_per_instance="separate"):
 
 
 def _run_instance(group):
-    """Run one instance's worth of targets: a target of its own, or several sharing it, or one repeated."""
+    """Run one instance's worth of targets: a target of its own, or several sharing it, or one repeated or rerun.
+
+    A target that may be rerun (see _rerun_if_far_off) runs on the shared-instance path, as
+    that keeps its instance up after the first run.
+    """
     single = group[0]
-    if len(group) == 1 and single.get("tests_per_instance", "separate") != "shared" and single.get("repeats", 1) == 1:
+    if len(group) == 1 and single.get("tests_per_instance", "separate") != "shared" and single.get("repeats", 1) == 1 \
+            and not single.get("rerun_against"):
         return [_run_target(single)]
     return _run_shared_instance(group)
 

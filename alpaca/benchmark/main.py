@@ -1,6 +1,6 @@
 from alpaca.benchmark.utils import (
-    REQUIRED_CONFIG_BENCHMARK, OPTIONAL_CONFIG_BENCHMARK, validate_repeats, validate_tests_config, validate_tests_per_instance,
-    validate_version_pair_config
+    REQUIRED_CONFIG_BENCHMARK, OPTIONAL_CONFIG_BENCHMARK, validate_repeats, validate_rerun_threshold, validate_tests_config,
+    validate_tests_per_instance, validate_version_pair_config
 )
 from alpaca.benchmark.scripts import (
     LIVE_SOURCE, STORED_SOURCE, build_benchmark_plan, build_benchmark_targets, format_benchmark_plan, group_name
@@ -16,7 +16,9 @@ from alpaca.benchmark.s3_baseline import (
     download_baseline, resolve_baseline_snapshots, resolve_stored_versions, upload_baseline, validate_baseline_as_of,
     validate_s3_baseline_config
 )
-from alpaca.benchmark.timing import fastest_result, repeat_directories, resolve_repeat_timings, sort_results_by_speed
+from alpaca.benchmark.timing import (
+    MODEL_RUNTIME_STEP, fastest_result, repeat_directories, resolve_repeat_timings, sort_results_by_speed
+)
 from alpaca.config import load_config
 from alpaca.exceptions import OasisAlpacaError
 from pathlib import Path
@@ -67,6 +69,7 @@ def main(config_file):
     validate_version_pair_config(config)
     tests_per_instance = validate_tests_per_instance(config)
     repeats = validate_repeats(config)
+    rerun_threshold = validate_rerun_threshold(config)
 
     snapshots = resolve_baseline_snapshots(config)
     targets = build_benchmark_targets(config, resolve_stored_versions(config) | set(snapshots))
@@ -75,7 +78,7 @@ def main(config_file):
     plan = build_benchmark_plan(config, targets, tests_per_instance, repeats)
     print(format_benchmark_plan(plan))
 
-    results = _resolve_targets(config, targets, plan["execution_mode"], tests_per_instance, repeats)
+    results = _resolve_targets(config, targets, plan["execution_mode"], tests_per_instance, repeats, rerun_threshold)
     _mark_results(config, targets, results)
     _check_repeat_outputs(targets, results, relative_tolerance)
     comparison_groups = _compare_targets(targets, results, relative_tolerance)
@@ -93,8 +96,11 @@ def main(config_file):
     return {"results": results, "comparison": comparison_groups, "report_path": report_path}
 
 
-def _resolve_targets(config, targets, execution_mode, tests_per_instance="separate", repeats=1):
-    """Produce a result for every target, running the live ones and downloading the stored ones.
+def _resolve_targets(config, targets, execution_mode, tests_per_instance="separate", repeats=1, rerun_threshold=0.0):
+    """Produce a result for every target, downloading the stored ones and then running the live ones.
+
+    The stored baselines come first, so each live run knows its baseline's time while its
+    instance is still up and can be rerun there when it's far off (see _set_rerun_baselines).
 
     Args:
         config: Validated benchmark configuration dictionary.
@@ -102,19 +108,57 @@ def _resolve_targets(config, targets, execution_mode, tests_per_instance="separa
         execution_mode: 'parallel' or 'sequential', see run_benchmark_targets.
         tests_per_instance: 'separate' or 'shared', see run_benchmark_targets.
         repeats: How many times each live target runs, see run_benchmark_targets.
+        rerun_threshold: RERUN_THRESHOLD, see validate_rerun_threshold.
 
     Returns:
         list[dict]: One result per target, in targets order, so a caller can pair the two up
             by position.
     """
-    live_targets = [target for target in targets if target["source"] == LIVE_SOURCE]
-    live_results = run_benchmark_targets(live_targets, execution_mode, tests_per_instance, repeats) if live_targets else []
-
-    results = dict(zip((target["label"] for target in live_targets), live_results))
+    results = {}
     for target in targets:
         if target["source"] == STORED_SOURCE:
             results[target["label"]] = _download_stored_target(config, target)
+
+    live_targets = [target for target in targets if target["source"] == LIVE_SOURCE]
+    if repeats == 1 and rerun_threshold > 0:
+        _set_rerun_baselines(config, targets, results, rerun_threshold)
+    live_results = run_benchmark_targets(live_targets, execution_mode, tests_per_instance, repeats) if live_targets else []
+    results.update(zip((target["label"] for target in live_targets), live_results))
     return [results[target["label"]] for target in targets]
+
+
+def _set_rerun_baselines(config, targets, stored_results, rerun_threshold):
+    """Give each live run the stored baseline time it's rerun against when it's too far off.
+
+    Only a stored OASISLMF_BASELINE_VERSION baseline counts: it's known before the live runs
+    start, so a live run can be checked as soon as it finishes, on the instance it ran on (see
+    alpaca.benchmark.executor). A run whose baseline runs live too has nothing to check against
+    in time, so it isn't rerun.
+
+    Args:
+        config: Validated benchmark configuration dictionary.
+        targets: List of targets as returned by build_benchmark_targets. Each live target of
+            a group with a successful, timed stored baseline gains 'rerun_against': {'name'
+            (the baseline run's name), 'runtime_seconds' (its model runtime) and 'threshold'}.
+        stored_results: Results of the stored targets so far, by label.
+        rerun_threshold: RERUN_THRESHOLD, see validate_rerun_threshold.
+    """
+    baseline_version = config.get("OASISLMF_BASELINE_VERSION")
+    baselines = {}
+    for target in targets:
+        result = stored_results.get(target["label"])
+        if result is None or result["status"] != "success" or target["run_config"].get("OASISLMF_VERSION") != baseline_version:
+            continue
+        runtime_seconds = result["step_timings"].get(MODEL_RUNTIME_STEP, result["runtime_seconds"])
+        if runtime_seconds:
+            baselines[(target["model"], target["test"])] = {
+                "name": run_name({**result, "source": STORED_SOURCE, "is_baseline": True}),
+                "runtime_seconds": runtime_seconds, "threshold": rerun_threshold,
+            }
+    for target in targets:
+        baseline = baselines.get((target["model"], target["test"]))
+        if target["source"] == LIVE_SOURCE and baseline is not None:
+            target["rerun_against"] = baseline
 
 
 def _download_stored_target(config, target):
@@ -380,19 +424,40 @@ def _publish_baselines(config, targets, results, report_path=None, only_version=
 
 
 def benchmark_failed(output):
-    """Say whether a finished benchmark should fail the command that ran it.
+    """Say whether a finished benchmark didn't pass: a run failed or its outputs changed (see benchmark_outcome).
 
     Args:
         output: dict as returned by main.
 
     Returns:
-        bool: True when any run failed, any group's output comparison failed, or any repeated
-            run's repeats didn't all produce the same output, so a scheduled or CI run doesn't
-            look green when it isn't. A run that isn't like for like with its reference is only
-            reported, as its outputs and timings may still be fine, and so is a slowdown.
+        bool: True unless benchmark_outcome is PASSED. A run that isn't like for like with its
+            reference is only reported, as its outputs and timings may still be fine, and so is
+            a slowdown.
+    """
+    return benchmark_outcome(output) != PASSED
+
+
+PASSED, CHANGED, FAILED = "passed", "changed", "failed"
+EXIT_STATUSES = {PASSED: 0, FAILED: 1, CHANGED: 3}
+
+
+def benchmark_outcome(output):
+    """Say how a finished benchmark went, telling a run that broke from outputs that changed.
+
+    Args:
+        output: dict as returned by main.
+
+    Returns:
+        str: FAILED when any run failed or a repeated run's repeats didn't all produce the same
+            output; otherwise CHANGED when any group's outputs differ from its reference (every
+            run worked, but the numbers aren't the same); otherwise PASSED. The command exits
+            with EXIT_STATUSES of it, so a scheduler can flag a change for review differently
+            from a failure.
     """
     if any(result["status"] != "success" for result in output["results"]):
-        return True
+        return FAILED
     if any(result.get("repeat_output_differences") for result in output["results"]):
-        return True
-    return any(group["report"] is not None and group["report"]["status"] != "pass" for group in output["comparison"])
+        return FAILED
+    if any(group["report"] is not None and group["report"]["status"] != "pass" for group in output["comparison"]):
+        return CHANGED
+    return PASSED

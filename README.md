@@ -162,6 +162,7 @@ loads the config:
 | `TESTS` | `[]` | benchmark | JSON array of test names, each run from `tests/<name>/oasislmf.json` — see [Tests](#tests) |
 | `TESTS_PER_INSTANCE` | `separate` | benchmark | `separate` gives every test its own instance; `shared` runs a model's tests in turn on one instance per version — see [Sharing an instance between tests](#sharing-an-instance-between-tests) |
 | `REPEATS` | `1` | benchmark | Run each live target this many times (1–10) on its instance and report medians and ranges — see [Repeating runs](#repeating-runs) |
+| `RERUN_THRESHOLD` | `10` | benchmark | Rerun a live run once, on its instance, when its time is more than this percentage either way from its stored baseline's, and report the rerun; `0` turns it off — see [Rerunning a run far from its baseline](#rerunning-a-run-far-from-its-baseline) |
 | `EXECUTION_MODE` | `parallel` | benchmark | `parallel` (up to eight instances at once) or `sequential` |
 | `COMPARISON_TOLERANCE` | `0.005` | benchmark | Relative tolerance for numeric cells when diffing outputs (0.005 = 0.5%) |
 | `BENCHMARK_BUCKET` | *(none)* | benchmark | `s3://bucket` holding versioned baseline outputs and metrics |
@@ -267,8 +268,9 @@ Two PDFs in `docs/` go with this section:
 7. **Publish (optional).** With `PUBLISH_BASELINE` on, each successful run is uploaded to
    `BENCHMARK_BUCKET`, with the report, so later benchmarks can reuse it.
 
-The command exits with status 1 if any run failed or any outputs differed, so a scheduled
-or CI benchmark doesn't look green when it isn't.
+The command exits with status 1 if any run failed, or 3 if every run worked but some outputs
+differed, so a scheduled or CI benchmark doesn't look green when it isn't, and a scheduler can
+flag changed numbers for review differently from a run that broke.
 
 Because timings and outputs are read from the downloaded files, `RESULT_DIRECTORY` must be a
 local path for a benchmark, not `s3://`.
@@ -504,6 +506,24 @@ noise. `"REPEATS": 3` runs each live target three times on its instance and repo
   Each repeat's memory.csv is stored with its timings, under `performance/repeats/<number>/`.
 * It applies to live targets only; a stored baseline keeps whatever it was published with. The
   like-for-like check flags runs with different repeats. The default, `1`, runs once as before.
+
+### Rerunning a run far from its baseline
+
+A single run that's much slower or faster than its stored baseline is often a one-off. When a
+live run's time is more than `RERUN_THRESHOLD` (10% by default) either way from its stored
+`OASISLMF_BASELINE_VERSION` baseline's, it runs once more on the same instance, with the caches
+cleared, and the rerun is what's reported, compared and published:
+
+```
+Reruns (more than 10% either way from the stored baseline's time, so run once more on the same instance):
+- PiWind 2.5.10: first run 260s (+30.2% vs baseline); the rerun is reported above, the first run is kept in runs/PiWind-2.5.10-first-run
+```
+
+* Only time triggers a rerun, and only against a baseline stored in `BENCHMARK_BUCKET`: it's
+  downloaded before the live runs start, so each run can be checked while its instance is up.
+* The first run's results are kept beside the rerun's, in `<result directory>-first-run`.
+  If the rerun fails, the first run is reported instead.
+* It doesn't apply with `REPEATS` above 1, which already reports a median. `0` turns it off.
 
 ### Reading the report
 

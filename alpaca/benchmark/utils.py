@@ -3,7 +3,7 @@ from alpaca.inputs import (
     AMI_ID, SECURITY_GROUP_ID, SUBNET_ID, IAM_INSTANCE_PROFILE, REPO_LOCATIONS, PATH_TO_OASISLMF_JSON, AWS_REGION,
     BASELINE_AS_OF, BENCHMARK_BUCKET, COMPARISON_TOLERANCE, OASISLMF_VERSIONS, OASISLMF_BRANCHES, INSTANCE_TYPE, DISK_GB, LOG_LEVEL,
     EC2_NAME, EXECUTION_MODE, MAX_LIFETIME_HOURS, PUBLISH_BASELINE, PUBLISH_TEST_VERSION, SSH_MAX_RETRIES, AWS_PROFILE, DEBUG,
-    REPEATS, RESULT_DIRECTORY, TESTS, OASISLMF_BASELINE_VERSION, OASISLMF_TEST_VERSION, TESTS_PER_INSTANCE
+    REPEATS, RERUN_THRESHOLD, RESULT_DIRECTORY, TESTS, OASISLMF_BASELINE_VERSION, OASISLMF_TEST_VERSION, TESTS_PER_INSTANCE
 )
 
 
@@ -14,7 +14,7 @@ OPTIONAL_CONFIG_BENCHMARK = [
     AWS_REGION, BENCHMARK_BUCKET, COMPARISON_TOLERANCE, OASISLMF_VERSIONS, OASISLMF_BRANCHES, INSTANCE_TYPE,
     DISK_GB, LOG_LEVEL, EC2_NAME, EXECUTION_MODE, MAX_LIFETIME_HOURS, PATH_TO_OASISLMF_JSON, PUBLISH_BASELINE,
     SSH_MAX_RETRIES, AWS_PROFILE, DEBUG, RESULT_DIRECTORY, TESTS, OASISLMF_BASELINE_VERSION, OASISLMF_TEST_VERSION,
-    TESTS_PER_INSTANCE, BASELINE_AS_OF, PUBLISH_TEST_VERSION, REPEATS
+    TESTS_PER_INSTANCE, BASELINE_AS_OF, PUBLISH_TEST_VERSION, REPEATS, RERUN_THRESHOLD
 ]
 
 
@@ -96,6 +96,26 @@ def validate_repeats(config):
     if not 1 <= repeats <= MAX_REPEATS:
         raise OasisAlpacaConfigError(f"REPEATS must be between 1 and {MAX_REPEATS}, got {repeats}")
     return repeats
+
+
+def validate_rerun_threshold(config):
+    """Validate RERUN_THRESHOLD before any EC2 spend.
+
+    Args:
+        config: Validated benchmark configuration dictionary. RERUN_THRESHOLD is already a
+            number by now (see alpaca.config.load_config).
+
+    Returns:
+        float: The percentage change against a stored baseline above which a run is rerun
+            once (see alpaca.benchmark.executor), or 0 when reruns are off.
+
+    Raises:
+        OasisAlpacaConfigError: If it's negative.
+    """
+    threshold = config.get("RERUN_THRESHOLD", 10.0)
+    if threshold < 0:
+        raise OasisAlpacaConfigError(f"RERUN_THRESHOLD must be 0 (off) or a positive percentage, got {threshold}")
+    return float(threshold)
 
 
 VALID_TESTS_PER_INSTANCE = ("separate", "shared")
