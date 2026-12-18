@@ -6,11 +6,13 @@ from alpaca.commands import (
     github_folder_link,
     upload_to_s3_commands,
     download_only_important_command,
-    model_requirements_commands
+    model_requirements_commands,
+    model_setup_commands,
 )
 from alpaca.exceptions import OasisAlpacaConfigError
 
 import pytest
+import subprocess
 
 
 def test_setup_python_commands_uses_version():
@@ -228,3 +230,27 @@ def test_model_requirements_checks_requirements():
     assert "if [ -f requirements.txt ]; then   sudo python3 -m pip install -r requirements.txt" in command
     assert "if [ -f requirements.in ]; then   sudo python3 -m pip install -r requirements.in" in command
     assert "python -m pip" not in command
+
+
+def _run_setup_command(directory):
+    return subprocess.run(
+        ["bash", "-c", model_setup_commands()[0]], cwd=directory, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_model_setup_runs_the_models_script(tmp_path):
+    """The script runs from the model's root with bash, so it needn't be executable, and its status is kept."""
+    (tmp_path / "alpaca_setup.sh").write_text("pwd > ran_in.txt\nexit 3\n")
+
+    result = _run_setup_command(tmp_path)
+
+    assert result.returncode == 3
+    assert (tmp_path / "ran_in.txt").read_text().strip() == str(tmp_path)
+
+
+def test_model_setup_without_a_script_does_nothing(tmp_path):
+    result = _run_setup_command(tmp_path)
+
+    assert result.returncode == 0
+    assert "No alpaca_setup.sh found" in result.stdout
+    assert list(tmp_path.iterdir()) == []

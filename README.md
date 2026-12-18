@@ -198,6 +198,18 @@ run itself.
 A run that exits non-zero fails the command rather than reporting success. Results are
 downloaded either way, so a failed run's partial output and logs are still there to look at.
 
+### Models that need setting up
+
+Once the model is on the instance, Alpaca installs its Python dependencies from a
+`requirements.txt` (or `requirements.in`) at its root, if there is one. A model that needs
+more than Python packages, such as system libraries, native binaries at fixed paths or an
+interpreter of its own, can also put a bash script called `alpaca_setup.sh` at its root.
+Alpaca runs it once per instance with `bash alpaca_setup.sh`, from the model's root (the
+instance's home directory) and as the instance's default user, who can use `sudo`. It runs
+after the requirements and before any run, for every command (`model`, `pytest`, `api` and
+`benchmark`), so its time is never counted in a run's timings. If it exits non-zero, nothing
+is run and the command fails. A model without one is unaffected.
+
 ## Running pytests
 
 Simply use the command
