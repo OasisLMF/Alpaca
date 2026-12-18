@@ -2,7 +2,8 @@ from alpaca.config import load_config
 from alpaca.exceptions import OasisAlpacaConfigError, OasisAlpacaError
 from alpaca.utils import remove_start, _download_results
 from alpaca.commands import (
-    download_from_github_commands, download_from_s3_commands, upload_to_s3_commands, setup_python_commands, model_requirements_commands
+    download_from_github_commands, download_from_s3_commands, upload_to_s3_commands, setup_python_commands, model_requirements_commands,
+    model_setup_commands
 )
 import logging
 import boto3
@@ -202,7 +203,8 @@ class RemoteController:
 
     def upload_model(self, repo_location):
         """Download and set up an OasisLMF model on the EC2 instance.
-        After downloading, installs any Python requirements from requirements.txt.
+        After downloading, installs any Python requirements from requirements.txt, then runs
+        the model's alpaca_setup.sh if it has one (see model_setup_commands).
 
         Args:
             repo_location: URL of the model source. Either a GitHub URL
@@ -212,6 +214,8 @@ class RemoteController:
         Raises:
             OasisAlpacaConfigError: If repo_location is neither, as nothing would be
                 downloaded and the run would fail much later against an empty directory.
+            OasisAlpacaError: If the model's alpaca_setup.sh fails, so a model that can't
+                be set up isn't run.
         """
         if 'github.com' in repo_location:
             self.run_commands(download_from_github_commands(repo_location))
@@ -220,6 +224,7 @@ class RemoteController:
         else:
             raise OasisAlpacaConfigError(f"REPO_LOCATION must be a GitHub URL or an s3:// URI, got '{repo_location}'")
         self.run_commands(model_requirements_commands())
+        self.run_commands(model_setup_commands(), check=True)
 
     def download_results(self, from_path=None, to_path=None):
         """Download model execution results from the EC2 instance.
