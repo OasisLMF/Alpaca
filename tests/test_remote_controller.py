@@ -3,7 +3,7 @@ from alpaca.remote_controller import RemoteController
 from alpaca.exceptions import OasisAlpacaConfigError, OasisAlpacaError
 from alpaca.commands import (
     setup_python_commands, download_from_github_commands, download_from_s3_commands, model_requirements_commands,
-    upload_to_s3_commands
+    upload_to_s3_commands, model_setup_commands
 )
 
 from unittest import mock
@@ -307,9 +307,10 @@ def test_upload_model_github():
     controller.run_commands = mock.Mock()
     controller.upload_model(repo_location)
     commands_taken = [call[0][0] for call in controller.run_commands.call_args_list]
-    assert len(commands_taken) == 2
+    assert len(commands_taken) == 3
     assert commands_taken[0] == download_from_github_commands(repo_location)
     assert commands_taken[1] == model_requirements_commands()
+    assert commands_taken[2] == model_setup_commands()
 
 
 def test_upload_model_s3():
@@ -318,9 +319,10 @@ def test_upload_model_s3():
     controller.run_commands = mock.Mock()
     controller.upload_model(repo_location)
     commands_taken = [call[0][0] for call in controller.run_commands.call_args_list]
-    assert len(commands_taken) == 2
+    assert len(commands_taken) == 3
     assert commands_taken[0] == download_from_s3_commands(repo_location)
     assert commands_taken[1] == model_requirements_commands()
+    assert commands_taken[2] == model_setup_commands()
 
 
 @mock.patch("alpaca.remote_controller._download_results")
@@ -783,6 +785,17 @@ def test_upload_model_runs_model_requirements():
     commands_called = [call[0][0] for call in controller.run_commands.call_args_list]
     # Check that model_requirements_commands is called
     assert any("requirements" in str(cmd) for cmd in commands_called)
+
+
+def test_upload_model_runs_the_model_setup_last_and_checked():
+    """The model's own setup runs last and is checked, so a model that can't be set up is never run."""
+    controller = RemoteController(CONFIG_PATH)
+    controller.run_commands = mock.Mock()
+
+    controller.upload_model("s3://model-bucket")
+
+    last_call = controller.run_commands.call_args_list[-1]
+    assert last_call == mock.call(model_setup_commands(), check=True)
 
 
 def test_upload_model_rejects_an_unrecognised_location():

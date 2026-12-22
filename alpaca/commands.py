@@ -234,6 +234,39 @@ def download_only_important_command(loc_from, loc_to):
     return command
 
 
+MODEL_SETUP_SCRIPT = "alpaca_setup.sh"
+
+
+def model_setup_commands():
+    """Generate a command running the model's own setup script, if it has one.
+
+    For a model that needs more than Python packages before it can run, such as system
+    libraries, native binaries at fixed paths or an interpreter of its own. The model puts a
+    bash script called alpaca_setup.sh at its root. It runs once per instance, from the
+    model's root, after the model is downloaded and its requirements are installed and before
+    any run, so its time is never counted in a run's timings. It runs as the instance's
+    default user, who can use sudo. A model without one is unaffected.
+
+    The script's stdin is /dev/null, so a command in it that waits for input gets end of file
+    and fails rather than waiting forever, as nothing over SSH ever answers. Its stderr goes
+    into its stdout: RemoteController._ssh_logs_unimportant reads stdout to the end before it
+    reads stderr, so a script writing more to stderr than the SSH channel's window holds would
+    otherwise block. The error text still reaches the error raised for a failed setup, as that
+    carries the command's stdout.
+
+    Returns:
+        list[str]: Shell commands to execute. The command exits with the script's status,
+            so a setup that fails can stop the run before it starts.
+    """
+    return [
+        f"if [ -f {MODEL_SETUP_SCRIPT} ]; then "
+        f"  bash {MODEL_SETUP_SCRIPT} < /dev/null 2>&1; "
+        "else "
+        f"  echo 'No {MODEL_SETUP_SCRIPT} found'; "
+        "fi"
+    ]
+
+
 def model_requirements_commands():
     """Generate commands to install model-specific Python dependencies.
 
