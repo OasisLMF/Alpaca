@@ -11,6 +11,7 @@ from alpaca.commands import (
 )
 from alpaca.exceptions import OasisAlpacaConfigError
 
+import os
 import pytest
 import subprocess
 
@@ -232,9 +233,9 @@ def test_model_requirements_checks_requirements():
     assert "python -m pip" not in command
 
 
-def _run_setup_command(directory):
+def _run_setup_command(directory, stdin=None):
     return subprocess.run(
-        ["bash", "-c", model_setup_commands()[0]], cwd=directory, capture_output=True, text=True, timeout=60
+        ["bash", "-c", model_setup_commands()[0]], cwd=directory, stdin=stdin, capture_output=True, text=True, timeout=60
     )
 
 
@@ -254,3 +255,25 @@ def test_model_setup_without_a_script_does_nothing(tmp_path):
     assert result.returncode == 0
     assert "No alpaca_setup.sh found" in result.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def test_model_setup_gives_the_script_no_input_and_its_stderr_on_stdout(tmp_path):
+    """A prompt in the script gets end of file instead of waiting, and what it writes to stderr comes back on stdout.
+
+    The command's stdin is a pipe whose write end the test keeps open, as an SSH channel's is, so
+    without the redirect the read would wait until the timeout, which is only there to stop a hang.
+    """
+    (tmp_path / "alpaca_setup.sh").write_text(
+        "if read -r answer; then echo \"read: $answer\"; else echo 'stdin: end of file'; fi\n"
+        "echo 'error: written to stderr' >&2\n"
+    )
+    read_end, write_end = os.pipe()
+    try:
+        result = _run_setup_command(tmp_path, stdin=read_end)
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+
+    assert result.returncode == 0
+    assert result.stdout == "stdin: end of file\nerror: written to stderr\n"
+    assert result.stderr == ""

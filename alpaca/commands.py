@@ -247,13 +247,20 @@ def model_setup_commands():
     any run, so its time is never counted in a run's timings. It runs as the instance's
     default user, who can use sudo. A model without one is unaffected.
 
+    The script's stdin is /dev/null, so a command in it that waits for input gets end of file
+    and fails rather than waiting forever, as nothing over SSH ever answers. Its stderr goes
+    into its stdout: RemoteController._ssh_logs_unimportant reads stdout to the end before it
+    reads stderr, so a script writing more to stderr than the SSH channel's window holds would
+    otherwise block. The error text still reaches the error raised for a failed setup, as that
+    carries the command's stdout.
+
     Returns:
         list[str]: Shell commands to execute. The command exits with the script's status,
             so a setup that fails can stop the run before it starts.
     """
     return [
         f"if [ -f {MODEL_SETUP_SCRIPT} ]; then "
-        f"  bash {MODEL_SETUP_SCRIPT}; "
+        f"  bash {MODEL_SETUP_SCRIPT} < /dev/null 2>&1; "
         "else "
         f"  echo 'No {MODEL_SETUP_SCRIPT} found'; "
         "fi"

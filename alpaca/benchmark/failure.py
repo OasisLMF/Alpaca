@@ -1,3 +1,4 @@
+from alpaca.commands import MODEL_SETUP_SCRIPT
 from pathlib import Path
 
 import re
@@ -13,6 +14,7 @@ _EXCEPTION_LINE = re.compile(r"^\s*(?:[\w.]+\.)?\w*(?:Error|Exception|Exit)\b.*"
 # the order they're checked. Anything else is reported under its exception's own type.
 _STAGES = (
     ("Error during instance setup", "instance setup"),
+    (f"bash {MODEL_SETUP_SCRIPT}", "model setup"),
     ("oasislmf model run", "model run"),
     ("Nothing to download", "downloading results"),
 )

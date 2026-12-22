@@ -787,7 +787,7 @@ def test_upload_model_runs_model_requirements():
     assert any("requirements" in str(cmd) for cmd in commands_called)
 
 
-def test_upload_model_stops_if_the_model_setup_fails():
+def test_upload_model_runs_the_model_setup_last_and_checked():
     """The model's own setup runs last and is checked, so a model that can't be set up is never run."""
     controller = RemoteController(CONFIG_PATH)
     controller.run_commands = mock.Mock()

@@ -1,5 +1,11 @@
 from alpaca.benchmark.failure import MAX_MESSAGE_LENGTH, describe_failure, missing_inputs, write_failure
+from alpaca.commands import model_setup_commands
 from alpaca.exceptions import OasisAlpacaError
+from alpaca.remote_controller import RemoteController
+from unittest import mock
+
+import pytest
+import subprocess
 
 
 MODEL_SETTINGS_OUTPUT = """Command failed with exit status 1: set -o pipefail; oasislmf model run -C tests/test_1/oasislmf.json | tee runs/result.txt
@@ -27,6 +33,30 @@ def test_describe_failure_recognises_instance_setup():
 
     assert failure["stage"] == "instance setup"
     assert "InvalidGroup.NotFound" in failure["message"]
+
+
+def test_describe_failure_recognises_the_model_setup_and_keeps_its_stderr(tmp_path):
+    """A failing alpaca_setup.sh is its own stage, and the error its script wrote to stderr is the message.
+
+    The setup command is run with bash here in place of the instance, and its output handed to
+    run_commands as the SSH channel would, so the error is the one a benchmark would get.
+    """
+    (tmp_path / "alpaca_setup.sh").write_text("echo 'Installing libfoo'\necho 'error: libfoo is missing' >&2\nexit 1\n")
+    setup = subprocess.run(["bash", "-c", model_setup_commands()[0]], cwd=tmp_path, capture_output=True, timeout=60)
+    controller = RemoteController({})
+    controller.ssh = mock.Mock()
+    stdout, stderr = mock.Mock(), mock.Mock()
+    stdout.read.return_value = setup.stdout
+    stdout.channel.recv_exit_status.return_value = setup.returncode
+    stderr.read.return_value = setup.stderr
+    controller.ssh.exec_command.return_value = (mock.Mock(), stdout, stderr)
+
+    with pytest.raises(OasisAlpacaError) as excinfo:
+        controller.run_commands(model_setup_commands(), check=True)
+    failure = describe_failure(excinfo.value)
+
+    assert failure["stage"] == "model setup"
+    assert failure["message"] == "error: libfoo is missing"
 
 
 def test_describe_failure_falls_back_to_the_exception_type_and_last_line():

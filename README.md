@@ -204,11 +204,23 @@ Once the model is on the instance, Alpaca installs its Python dependencies from 
 `requirements.txt` (or `requirements.in`) at its root, if there is one. A model that needs
 more than Python packages, such as system libraries, native binaries at fixed paths or an
 interpreter of its own, can also put a bash script called `alpaca_setup.sh` at its root.
-Alpaca runs it once per instance with `bash alpaca_setup.sh`, from the model's root (the
-instance's home directory) and as the instance's default user, who can use `sudo`. It runs
-after the requirements and before any run, for every command (`model`, `pytest`, `api` and
-`benchmark`), so its time is never counted in a run's timings. If it exits non-zero, nothing
-is run and the command fails. A model without one is unaffected.
+Alpaca runs it once per instance with `bash alpaca_setup.sh < /dev/null 2>&1`, from the
+model's root (the instance's home directory) and as the instance's default user, who can use
+`sudo`. It runs after the requirements and before any run, for every command (`model`,
+`pytest`, `api` and `benchmark`), so its time is never counted in a run's timings. If it
+exits non-zero, nothing is run and the command fails, with the script's output (standard
+error included) in the error and, in a benchmark, in the run's `failure.txt`. A model without
+one is unaffected.
+
+Nothing can answer a prompt, so the script's input is empty: keep it non-interactive, for
+example `apt-get install -y` with `DEBIAN_FRONTEND=noninteractive`, as a command that asks a
+question gets no answer and usually fails. Each command Alpaca runs on the instance gets a
+fresh SSH shell, so an `export`, an activated virtual environment or a `cd` in the script
+doesn't carry over to the run: install what the model needs to system paths, such as
+`/usr/local/bin` or the system Python, or to fixed paths the model looks in. Under `api` the
+script runs on the instance itself, not inside the Oasis docker workers that run the model
+there: what it installs on the instance doesn't reach the workers, and only files it writes
+into a directory the model's docker-compose mounts into them do.
 
 ## Running pytests
 
