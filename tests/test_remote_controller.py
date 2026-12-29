@@ -486,8 +486,7 @@ def test__create_instance_provisions_disk_throughput_when_set(mock_time):
 def test_disk_and_s3_settings_aws_would_refuse_are_rejected_before_any_instance(overrides):
     with mock.patch.object(RemoteController, "setup_instance") as setup:
         with pytest.raises(OasisAlpacaConfigError):
-            with RemoteController({**CONFIG, **overrides}, [], OPTIONAL_CONFIG_MODEL):
-                pass
+            RemoteController({**CONFIG, **overrides}, [], OPTIONAL_CONFIG_MODEL)
     setup.assert_not_called()
 
 
