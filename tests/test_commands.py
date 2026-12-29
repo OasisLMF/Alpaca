@@ -1,5 +1,6 @@
 from alpaca.commands import (
     setup_python_commands,
+    aws_s3_config_commands,
     oasislmf_install_commands,
     download_from_s3_commands,
     download_from_github_commands,
@@ -45,6 +46,27 @@ def test_setup_python_commands_ends_with_oasislmf_install():
     install_commands = oasislmf_install_commands("2.3.4", "develop")
     assert commands[-len(install_commands):] == install_commands
     assert "sudo apt-get update -y" == commands[0]
+
+
+def test_setup_python_commands_leaves_the_aws_cli_config_alone_by_default():
+    """Without S3_MAX_CONCURRENT_REQUESTS the CLI keeps its own defaults, as it always has."""
+    commands = setup_python_commands("2.3.4")
+    assert not any("aws configure" in command for command in commands)
+    assert aws_s3_config_commands() == []
+
+
+def test_aws_s3_config_commands_sets_the_concurrent_requests():
+    assert aws_s3_config_commands(32) == ["aws configure set default.s3.max_concurrent_requests 32"]
+
+
+def test_setup_python_commands_configures_s3_concurrency_once_the_cli_is_installed():
+    """The setting goes right after the AWS CLI install, so every later 'aws s3' transfer uses it."""
+    commands = setup_python_commands("2.3.4", None, 32)
+    configure = "aws configure set default.s3.max_concurrent_requests 32"
+
+    assert commands.count(configure) == 1
+    assert commands.index(configure) == commands.index("sudo ./aws/install") + 1
+    assert commands[-len(oasislmf_install_commands("2.3.4")):] == oasislmf_install_commands("2.3.4")
 
 
 def test_oasislmf_install_commands_uses_branch():

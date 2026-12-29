@@ -24,6 +24,12 @@ COMPARISON_TOLERANCE = (
 )
 DEBUG = ("DEBUG", "Run using debug mode (must be True to enable)", False)
 DISK_GB = ("DISK_GB", "How many GB your EC2 needs to store your data", 100)
+DISK_THROUGHPUT = (
+    "DISK_THROUGHPUT",
+    "Throughput in MiB/s to provision on the instance's gp3 root volume (125 to 750); unset, the volume "
+    "gets gp3's free 125, which limits how fast a model downloads from S3",
+    125
+)
 EC2_NAME = (
     "EC2_NAME",
     "Name of EC2 Instance. In a benchmark run this is always overridden per target as "
@@ -105,6 +111,12 @@ RERUN_THRESHOLD = (
     10.0
 )
 RESULT_DIRECTORY = ("RESULT_DIRECTORY", "Where to store results, s3 (s3://bucket) or local (./path/to/local)", "./runs")
+S3_MAX_CONCURRENT_REQUESTS = (
+    "S3_MAX_CONCURRENT_REQUESTS",
+    "How many requests the AWS CLI on the instance makes to S3 at once, for every 'aws s3' transfer there (the "
+    "model download from S3 and any results upload to S3); unset, the CLI's own default of 10 applies",
+    10
+)
 SECURITY_GROUP_ID = ("SECURITY_GROUP_ID", "Security group id of EC2 instance", "MySecurityGroup")
 SSH_MAX_RETRIES = ("SSH_MAX_RETRIES", "Maximum number of SSH-over-SSM connection attempts before timeout", 60)
 SUBNET_ID = ("SUBNET_ID", "Subnet id of EC2 instance", "MySubnetID")

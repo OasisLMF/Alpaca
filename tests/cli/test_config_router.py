@@ -2,8 +2,11 @@ from alpaca.api.utils import REQUIRED_CONFIG_API, OPTIONAL_CONFIG_API
 from alpaca.model.utils import REQUIRED_CONFIG_MODEL, OPTIONAL_CONFIG_MODEL
 from alpaca.pytest.utils import REQUIRED_CONFIG_PYTEST, OPTIONAL_CONFIG_PYTEST
 from alpaca.benchmark.utils import REQUIRED_CONFIG_BENCHMARK, OPTIONAL_CONFIG_BENCHMARK
+from alpaca.inputs import DISK_THROUGHPUT, S3_MAX_CONCURRENT_REQUESTS
 from unittest import mock
 from alpaca.cli.config_router import CONFIGS, create_config_router
+
+import pytest
 
 
 def test_router_configs():
@@ -15,6 +18,14 @@ def test_router_configs():
     assert CONFIGS['model'] == (REQUIRED_CONFIG_MODEL, OPTIONAL_CONFIG_MODEL)
     assert CONFIGS['pytest'] == (REQUIRED_CONFIG_PYTEST, OPTIONAL_CONFIG_PYTEST)
     assert CONFIGS['benchmark'] == (REQUIRED_CONFIG_BENCHMARK, OPTIONAL_CONFIG_BENCHMARK)
+
+
+@pytest.mark.parametrize("run_type", sorted(CONFIGS))
+def test_every_run_type_takes_the_disk_and_s3_settings(run_type):
+    """Every run type launches its instance and downloads its model the same way."""
+    _, optional = CONFIGS[run_type]
+    for key in (DISK_THROUGHPUT, S3_MAX_CONCURRENT_REQUESTS):
+        assert key in optional
 
 
 @mock.patch("alpaca.cli.config_router.create_config")

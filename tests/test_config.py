@@ -1,6 +1,11 @@
-from alpaca.config import create_config, load_config, parse_config_value, parse_list_value
+from alpaca.config import (
+    create_config, load_config, parse_config_value, parse_list_value, validate_disk_config, validate_s3_config
+)
 from alpaca.exceptions import OasisAlpacaConfigError
-from alpaca.inputs import (AMI_ID, AWS_REGION, DEBUG, OASISLMF_VERSIONS, REPO_LOCATION, REPO_LOCATIONS, SECURITY_GROUP_ID, DISK_GB)
+from alpaca.inputs import (
+    AMI_ID, AWS_REGION, DEBUG, OASISLMF_VERSIONS, REPO_LOCATION, REPO_LOCATIONS, SECURITY_GROUP_ID, DISK_GB,
+    DISK_THROUGHPUT, S3_MAX_CONCURRENT_REQUESTS
+)
 from unittest import mock
 from pathlib import Path
 import tempfile
@@ -361,3 +366,51 @@ def test_load_config_uses_environment(mock_os):
     assert config["1"] == "2"
     assert config["3"] == "4"
     assert config["SUBNET_ID"] != "should not override config"
+
+
+def test_validate_disk_config_accepts_no_disk_settings():
+    """No DISK_THROUGHPUT is the old behaviour: gp3's free 125 MiB/s, nothing passed to AWS."""
+    validate_disk_config({})
+    validate_disk_config({"DISK_GB": 21})
+
+
+@pytest.mark.parametrize("throughput", [125, 500, 750])
+def test_validate_disk_config_accepts_values_gp3_allows(throughput):
+    validate_disk_config({"DISK_THROUGHPUT": throughput})
+
+
+@pytest.mark.parametrize("throughput", [0, 124, 751])
+def test_validate_disk_config_rejects_values_outside_gp3_range(throughput):
+    with pytest.raises(OasisAlpacaConfigError, match=f"DISK_THROUGHPUT must be between 125 and 750 MiB/s, got {throughput}"):
+        validate_disk_config({"DISK_THROUGHPUT": throughput})
+
+
+def test_load_config_types_disk_throughput_given_as_text(tmp_path):
+    """Environment variables and typed answers carry text, which the gp3 checks need as numbers."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"DISK_THROUGHPUT": "500"}))
+
+    config = load_config(config_path, [], [DISK_GB, DISK_THROUGHPUT, S3_MAX_CONCURRENT_REQUESTS])
+
+    assert config == {"DISK_THROUGHPUT": 500}
+    validate_disk_config(config)
+
+
+def test_load_config_rejects_a_disk_setting_that_is_not_a_number(tmp_path):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"DISK_THROUGHPUT": "fast"}))
+
+    with pytest.raises(OasisAlpacaConfigError, match="DISK_THROUGHPUT must be a whole number"):
+        load_config(config_path, [], [DISK_THROUGHPUT])
+
+
+def test_validate_s3_config_accepts_no_setting_or_a_positive_one():
+    validate_s3_config({})
+    validate_s3_config({"S3_MAX_CONCURRENT_REQUESTS": 1})
+    validate_s3_config({"S3_MAX_CONCURRENT_REQUESTS": 32})
+
+
+@pytest.mark.parametrize("requests", [0, -4])
+def test_validate_s3_config_rejects_fewer_than_one_request(requests):
+    with pytest.raises(OasisAlpacaConfigError, match="S3_MAX_CONCURRENT_REQUESTS must be at least 1"):
+        validate_s3_config({"S3_MAX_CONCURRENT_REQUESTS": requests})

@@ -203,6 +203,23 @@ def test_build_benchmark_targets_carries_over_shared_keys():
         assert run_config["PATH_TO_OASISLMF_JSON"] == "./oasislmf.json"
 
 
+def test_build_benchmark_targets_carries_over_disk_and_s3_settings():
+    """Each target launches its own instance, so it needs the benchmark's disk and S3 tuning."""
+    config = {**BASE_BENCHMARK_CONFIG, "DISK_THROUGHPUT": 500, "S3_MAX_CONCURRENT_REQUESTS": 32}
+    targets = build_benchmark_targets(config)
+
+    for target in targets:
+        run_config = target["run_config"]
+        assert run_config["DISK_THROUGHPUT"] == 500
+        assert run_config["S3_MAX_CONCURRENT_REQUESTS"] == 32
+
+
+def test_build_benchmark_targets_leaves_unset_disk_and_s3_settings_out():
+    for target in build_benchmark_targets(BASE_BENCHMARK_CONFIG):
+        for key in ("DISK_THROUGHPUT", "S3_MAX_CONCURRENT_REQUESTS"):
+            assert key not in target["run_config"]
+
+
 def test_build_benchmark_targets_uses_separate_result_directories():
     targets = build_benchmark_targets(BASE_BENCHMARK_CONFIG)
 

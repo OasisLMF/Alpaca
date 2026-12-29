@@ -1,4 +1,4 @@
-from alpaca.config import load_config
+from alpaca.config import load_config, validate_disk_config, validate_s3_config
 from alpaca.exceptions import OasisAlpacaConfigError, OasisAlpacaError
 from alpaca.utils import remove_start, _download_results
 from alpaca.commands import (
@@ -61,7 +61,9 @@ class RemoteController:
 
         Raises:
             OasisAlpacaConfigError: If any required configuration key is missing from both
-                the config file and environment variables.
+                the config file and environment variables, or a value is out of range
+                (SSH_MAX_RETRIES, or the disk and S3 settings checked by validate_disk_config
+                and validate_s3_config).
         """
         self.config = load_config(config_file, required_config, optional_config)
         self.session = None
@@ -80,6 +82,8 @@ class RemoteController:
         logging.getLogger("urllib3").setLevel(log_level)
         if self.config.get("SSH_MAX_RETRIES", 60) < 1:
             raise OasisAlpacaConfigError(f"SSH_MAX_RETRIES must be at least 1, got '{self.config['SSH_MAX_RETRIES']}'")
+        validate_disk_config(self.config)
+        validate_s3_config(self.config)
         # Debug
         self.debug = self.config.get("DEBUG", False)
         if self.debug:
@@ -118,7 +122,8 @@ class RemoteController:
         3. Waits for the instance to reach 'running' state
         4. Waits for the instance's SSM Agent to register
         5. Establishes an SSH connection over SSM (with retries)
-        6. Installs Python and OasisLMF dependencies on the EC2 instance.
+        6. Installs Python, the AWS CLI (with S3_MAX_CONCURRENT_REQUESTS applied when set) and
+           OasisLMF on the EC2 instance.
 
         Raises:
             OasisAlpacaError: If any step in the setup process fails.
@@ -131,7 +136,8 @@ class RemoteController:
             self.ssh = self._wait_for_ssh()
             self.run_commands(setup_python_commands(
                 self.config.get('OASISLMF_VERSION', None),
-                self.config.get('OASISLMF_BRANCH', None)
+                self.config.get('OASISLMF_BRANCH', None),
+                self.config.get('S3_MAX_CONCURRENT_REQUESTS', None)
             ), check=True)
         except KeyboardInterrupt:
             # Ctrl c here will skip shutdown as it is differently cased to exception
@@ -276,9 +282,20 @@ class RemoteController:
     def _create_instance(self):
         """Launch a new EC2 instance with the configured settings.
 
+        The root volume is gp3. DISK_THROUGHPUT is only passed to AWS when it's set (and was
+        checked against gp3's limits by validate_disk_config as the config loaded), so without
+        it the volume gets gp3's free 125 MiB/s.
+
         Returns:
             str: The instance ID of the newly created EC2 instance.
         """
+        ebs = {
+            "VolumeSize": self.config.get("DISK_GB", 100),
+            "VolumeType": "gp3",
+            "DeleteOnTermination": True
+        }
+        if self.config.get("DISK_THROUGHPUT") is not None:
+            ebs["Throughput"] = self.config["DISK_THROUGHPUT"]
         ec2_kwargs = {
             "ImageId": self.config["AMI_ID"],
             "InstanceType": self.config.get("INSTANCE_TYPE", "t3.medium"),
@@ -304,11 +321,7 @@ class RemoteController:
             "BlockDeviceMappings": [
                 {
                     "DeviceName": "/dev/sda1",
-                    "Ebs": {
-                        "VolumeSize": self.config.get("DISK_GB", 100),
-                        "VolumeType": "gp3",
-                        "DeleteOnTermination": True
-                    }
+                    "Ebs": ebs
                 }
             ],
             "IamInstanceProfile": {

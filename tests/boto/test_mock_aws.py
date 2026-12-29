@@ -6,6 +6,7 @@ from unittest import mock
 from moto import mock_aws
 import boto3
 
+from alpaca.model.utils import OPTIONAL_CONFIG_MODEL
 from alpaca.remote_controller import RemoteController
 
 
@@ -122,6 +123,36 @@ def test_remote_controller_creates_ec2_instance(config_file):
     instances = ec2.describe_instances(InstanceIds=[controller.instance_id])
     instance_state = instances['Reservations'][0]['Instances'][0]['State']['Name']
     assert instance_state in ['shutting-down', 'terminated']
+
+
+@mock_aws
+def test_remote_controller_launches_with_disk_throughput(config_file):
+    """boto3 checks run_instances' arguments before sending them, so Throughput given as
+    text in the config must reach it as the whole number its EbsBlockDevice declares.
+    """
+    ec2 = boto3.client('ec2', region_name='us-east-1')
+    create_instance_profile()
+    vpc = ec2.create_vpc(CidrBlock='10.0.0.0/16')
+    subnet = ec2.create_subnet(VpcId=vpc['Vpc']['VpcId'], CidrBlock='10.0.1.0/24')
+    sg = ec2.create_security_group(GroupName='test-sg', Description='Test', VpcId=vpc['Vpc']['VpcId'])
+
+    with open(config_file, 'r') as f:
+        config = json.load(f)
+    config.update({
+        'SUBNET_ID': subnet['Subnet']['SubnetId'], 'SECURITY_GROUP_ID': sg['GroupId'],
+        'DISK_THROUGHPUT': '500',
+    })
+
+    controller = RemoteController(config, required_config=[], optional_config=OPTIONAL_CONFIG_MODEL)
+    controller._wait_for_ssm_registration = mock.Mock()
+    controller._wait_for_ssh = mock.Mock(return_value=mock.Mock())
+    controller.run_commands = mock.Mock()
+
+    controller.setup_instance()
+
+    instances = ec2.describe_instances(InstanceIds=[controller.instance_id])
+    assert len(instances['Reservations']) == 1
+    controller.shutdown()
 
 
 @mock_aws
