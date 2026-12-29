@@ -299,6 +299,20 @@ def test_main_raises_on_invalid_comparison_tolerance(tmp_path):
         main(config_path)
 
 
+@pytest.mark.parametrize("overrides", [
+    {"DISK_THROUGHPUT": 800},
+    {"S3_MAX_CONCURRENT_REQUESTS": 0},
+])
+@mock.patch("alpaca.benchmark.executor.model_main")
+def test_main_rejects_disk_and_s3_settings_aws_would_refuse_before_any_target_runs(mock_model_main, tmp_path, overrides):
+    config_path = _write_config(tmp_path, overrides)
+
+    with pytest.raises(OasisAlpacaConfigError):
+        main(config_path)
+
+    mock_model_main.assert_not_called()
+
+
 @mock.patch("alpaca.benchmark.executor.model_main")
 def test_main_runs_a_single_target_when_only_one_version_is_configured(mock_model_main, tmp_path, capsys):
     """Test that one target still runs, with no comparison and a clear reason (not 'a target

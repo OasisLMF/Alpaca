@@ -456,6 +456,57 @@ def test__create_instance_uses_defaults(mock_time):
     controller.ec2.run_instances.assert_called_once_with(**expected_config)
 
 
+@mock.patch("alpaca.remote_controller.time")
+def test__create_instance_provisions_disk_throughput_when_set(mock_time):
+    """A string, as an environment override gives it, reaches AWS as the number it needs."""
+    mock_time.time.return_value = 17
+    controller = RemoteController({**CONFIG, "DISK_THROUGHPUT": "500"}, [], OPTIONAL_CONFIG_MODEL)
+    controller.ec2 = mock.Mock()
+    controller.ec2.run_instances.return_value = {"Instances": [{"InstanceId": 5}]}
+
+    assert controller._create_instance() == 5
+    assert controller.ec2.run_instances.call_args.kwargs["BlockDeviceMappings"] == [
+        {
+            "DeviceName": "/dev/sda1",
+            "Ebs": {
+                "VolumeSize": CONFIG["DISK_GB"],
+                "VolumeType": "gp3",
+                "DeleteOnTermination": True,
+                "Throughput": 500,
+            }
+        }
+    ]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"DISK_THROUGHPUT": "100"},
+    {"DISK_THROUGHPUT": "800"},
+    {"S3_MAX_CONCURRENT_REQUESTS": "0"},
+])
+def test_disk_and_s3_settings_aws_would_refuse_are_rejected_before_any_instance(overrides):
+    with mock.patch.object(RemoteController, "setup_instance") as setup:
+        with pytest.raises(OasisAlpacaConfigError):
+            RemoteController({**CONFIG, **overrides}, [], OPTIONAL_CONFIG_MODEL)
+    setup.assert_not_called()
+
+
+def test_setup_instance_passes_s3_concurrency_to_the_install():
+    controller = RemoteController({**CONFIG, "S3_MAX_CONCURRENT_REQUESTS": "32"}, [], OPTIONAL_CONFIG_MODEL)
+    controller.session = mock.Mock()
+    controller._create_instance = mock.Mock(return_value="instance id")
+    controller._wait_for_instance = mock.Mock(return_value="2.3.5.7")
+    controller._wait_for_ssm_registration = mock.Mock()
+    controller._wait_for_ssh = mock.Mock(return_value=mock.Mock())
+    controller.run_commands = mock.Mock()
+
+    controller.setup_instance()
+
+    controller.run_commands.assert_called_once_with(
+        setup_python_commands(CONFIG["OASISLMF_VERSION"], None, 32), check=True
+    )
+    assert "aws configure set default.s3.max_concurrent_requests 32" in controller.run_commands.call_args[0][0]
+
+
 def test_ssh_max_retries_below_one_is_rejected():
     """Zero retries would leave both wait loops returning as though they had connected."""
     with pytest.raises(OasisAlpacaConfigError):

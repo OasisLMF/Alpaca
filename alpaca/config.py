@@ -4,11 +4,14 @@ import logging
 import os
 
 from alpaca.exceptions import OasisAlpacaConfigError
+from alpaca.inputs import DISK_THROUGHPUT, S3_MAX_CONCURRENT_REQUESTS
 
 
 logger = logging.getLogger(__name__)
 
 SAVE_PATH = "./myalpacaconfig.json"
+
+GP3_THROUGHPUT_RANGE = (125, 750)
 
 
 def parse_config_value(key, value, default):
@@ -186,3 +189,39 @@ def load_config(config_file, required_config, optional_config):
             config[key] = parse_config_value(key, config.get(key), default)
 
     return config
+
+
+def validate_disk_config(config):
+    """Check DISK_THROUGHPUT against AWS's gp3 limits, before any EC2 spend.
+
+    It's optional. When it isn't set nothing is passed to AWS, and the volume gets gp3's free
+    125 MiB/s, as it always has. gp3 allows 0.25 MiB/s per provisioned IOPS, so the 3,000 IOPS
+    every gp3 volume gets for free allow up to 750 MiB/s. A value AWS would refuse is caught
+    here rather than by run_instances once the run is under way.
+
+    Args:
+        config: Loaded configuration dictionary, with DISK_THROUGHPUT already a whole number
+            when present (see load_config).
+
+    Raises:
+        OasisAlpacaConfigError: If DISK_THROUGHPUT is outside 125 to 750 MiB/s.
+    """
+    throughput = config.get(DISK_THROUGHPUT[0])
+    low, high = GP3_THROUGHPUT_RANGE
+    if throughput is not None and not low <= throughput <= high:
+        raise OasisAlpacaConfigError(f"DISK_THROUGHPUT must be between {low} and {high} MiB/s, got {throughput}")
+
+
+def validate_s3_config(config):
+    """Check S3_MAX_CONCURRENT_REQUESTS, before any EC2 spend.
+
+    Args:
+        config: Loaded configuration dictionary, with S3_MAX_CONCURRENT_REQUESTS already a
+            whole number when present (see load_config).
+
+    Raises:
+        OasisAlpacaConfigError: If it's set below 1, which the AWS CLI can't transfer with.
+    """
+    requests = config.get(S3_MAX_CONCURRENT_REQUESTS[0])
+    if requests is not None and requests < 1:
+        raise OasisAlpacaConfigError(f"S3_MAX_CONCURRENT_REQUESTS must be at least 1, got {requests}")

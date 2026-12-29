@@ -7,13 +7,15 @@ OASISLMF_REPO = "https://github.com/OasisLMF/OasisLMF.git"
 OASISLMF_CLONE_DIR = "/tmp/oasislmf"
 
 
-def setup_python_commands(oasislmf_version=None, oasislmf_branch=None):
+def setup_python_commands(oasislmf_version=None, oasislmf_branch=None, s3_max_concurrent_requests=None):
     """Generate commands to install Python, pip, AWS CLI, and OasisLMF.
 
     Args:
         oasislmf_version: Specific released version of OasisLMF to install (e.g., '2.0.0').
             Ignored when oasislmf_branch is given.
         oasislmf_branch: Branch of the OasisLMF repository to install from source.
+        s3_max_concurrent_requests: How many requests the AWS CLI makes to S3 at once, see
+            aws_s3_config_commands. None leaves the CLI's default.
 
     Returns:
         list[str]: Shell commands to execute in sequence.
@@ -25,8 +27,30 @@ def setup_python_commands(oasislmf_version=None, oasislmf_branch=None):
         "unzip awscliv2.zip",
         "sudo ./aws/install",
     ]
+    commands.extend(aws_s3_config_commands(s3_max_concurrent_requests))
     commands.extend(oasislmf_install_commands(oasislmf_version, oasislmf_branch))
     return commands
+
+
+def aws_s3_config_commands(max_concurrent_requests=None):
+    """Generate commands to tune the instance's AWS CLI for S3 transfers.
+
+    The setting is saved to the default profile of the instance's AWS CLI config, so it
+    applies to every 'aws s3' transfer run there afterwards: the model download from S3 and
+    any results upload to S3. Both of the CLI's transfer clients honour it (the classic one
+    as its thread count, the CRT one as its connection count), and both otherwise default to
+    10 requests at once.
+
+    Args:
+        max_concurrent_requests: How many requests to make to S3 at once. None leaves the
+            CLI's default.
+
+    Returns:
+        list[str]: Shell commands to execute, empty when there's nothing to change.
+    """
+    if max_concurrent_requests is None:
+        return []
+    return [f"aws configure set default.s3.max_concurrent_requests {max_concurrent_requests}"]
 
 
 def oasislmf_install_commands(oasislmf_version=None, oasislmf_branch=None):

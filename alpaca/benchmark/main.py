@@ -19,7 +19,7 @@ from alpaca.benchmark.s3_baseline import (
 from alpaca.benchmark.timing import (
     MODEL_RUNTIME_STEP, fastest_result, repeat_directories, resolve_repeat_timings, sort_results_by_speed
 )
-from alpaca.config import load_config
+from alpaca.config import load_config, validate_disk_config, validate_s3_config
 from alpaca.exceptions import OasisAlpacaError
 from pathlib import Path
 
@@ -67,6 +67,8 @@ def main(config_file):
     validate_baseline_as_of(config)
     validate_tests_config(config)
     validate_version_pair_config(config)
+    validate_disk_config(config)
+    validate_s3_config(config)
     tests_per_instance = validate_tests_per_instance(config)
     repeats = validate_repeats(config)
     rerun_threshold = validate_rerun_threshold(config)

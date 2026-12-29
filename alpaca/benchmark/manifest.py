@@ -1,5 +1,5 @@
 from alpaca.benchmark.timing import outside_repeats
-from alpaca.inputs import AMI_ID, AWS_REGION, INSTANCE_TYPE
+from alpaca.inputs import AMI_ID, AWS_REGION, DISK_THROUGHPUT, INSTANCE_TYPE
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,6 +54,7 @@ def build_manifest(target, result_directory, created_at=None, tests_per_instance
         "instance_type": run_config.get(INSTANCE_TYPE[0]) or INSTANCE_TYPE[2],
         "ami_id": run_config.get(AMI_ID[0]) or AMI_ID[2],
         "aws_region": run_config.get(AWS_REGION[0]) or AWS_REGION[2],
+        "disk_throughput": run_config.get(DISK_THROUGHPUT[0]) or DISK_THROUGHPUT[2],
         "tests_per_instance": tests_per_instance,
         "repeats": repeats,
         "inputs": _read_input_checksums(result_directory),
@@ -138,6 +139,11 @@ def manifest_differences(reference, other, reference_name, other_name):
     for key, label in (("instance_type", "instance type"), ("ami_id", "AMI")):
         if reference.get(key) != other.get(key):
             notes.append(f"{label} differs: {reference.get(key)} vs {other.get(key)}")
+    # Manifests from before DISK_THROUGHPUT existed were all from volumes at gp3's free throughput.
+    reference_disk = reference.get("disk_throughput") or DISK_THROUGHPUT[2]
+    other_disk = other.get("disk_throughput") or DISK_THROUGHPUT[2]
+    if reference_disk != other_disk:
+        notes.append(f"disk throughput differs: {reference_disk} vs {other_disk} MiB/s")
     # Manifests from before TESTS_PER_INSTANCE existed were all from instances of their own.
     reference_sharing = reference.get("tests_per_instance") or "separate"
     other_sharing = other.get("tests_per_instance") or "separate"

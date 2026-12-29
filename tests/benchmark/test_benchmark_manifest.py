@@ -140,3 +140,26 @@ def test_build_manifest_has_no_inputs_when_the_checksums_are_unreadable(tmp_path
     (tmp_path / INPUT_CHECKSUMS_FILENAME).write_text("not json")
 
     assert build_manifest(_target(), tmp_path)["inputs"] == {}
+
+
+def test_build_manifest_records_the_disk_throughput(tmp_path):
+    assert build_manifest(_target({"DISK_THROUGHPUT": 500}), tmp_path)["disk_throughput"] == 500
+
+
+def test_build_manifest_records_gp3s_free_throughput_when_unset(tmp_path):
+    assert build_manifest(_target(), tmp_path)["disk_throughput"] == 125
+
+
+def test_manifest_differences_flags_a_different_disk_throughput():
+    reference, other = {**_manifest(), "disk_throughput": 125}, {**_manifest(), "disk_throughput": 500}
+
+    assert manifest_differences(reference, other, "2.5.7", "2.5.8") == ["disk throughput differs: 125 vs 500 MiB/s"]
+
+
+def test_manifest_differences_takes_an_older_manifest_as_gp3s_free_throughput():
+    """Baselines stored before DISK_THROUGHPUT existed all ran at 125 MiB/s."""
+    older = _manifest()
+
+    assert manifest_differences(older, {**_manifest(), "disk_throughput": 125}, "2.5.7", "2.5.8") == []
+    assert manifest_differences(older, {**_manifest(), "disk_throughput": 500}, "2.5.7", "2.5.8") == [
+        "disk throughput differs: 125 vs 500 MiB/s"]

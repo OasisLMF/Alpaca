@@ -116,7 +116,8 @@ Every value can be given either in its natural JSON type or as text holding it, 
 is all an environment variable or a typed answer can carry. Alpaca types each key as it
 loads the config:
 
-* **Numbers** (`DISK_GB`, `MAX_LIFETIME_HOURS`, `SSH_MAX_RETRIES`, `COMPARISON_TOLERANCE`)
+* **Numbers** (`DISK_GB`, `DISK_THROUGHPUT`, `S3_MAX_CONCURRENT_REQUESTS`,
+  `MAX_LIFETIME_HOURS`, `SSH_MAX_RETRIES`, `COMPARISON_TOLERANCE`)
   accept `100` or `"100"`, and a value that isn't a number is rejected as the config loads,
   before anything is created in AWS.
 * **Switches** (`DEBUG`, `PUBLISH_BASELINE`) are on for `true` or `"True"` in any case, and
@@ -145,6 +146,8 @@ loads the config:
 | `AWS_PROFILE` | *(none)* | all | Named AWS CLI profile for both boto3 and the SSM tunnel |
 | `INSTANCE_TYPE` | `t3.medium` | all | EC2 instance type |
 | `DISK_GB` | `100` | all | Root EBS volume size in GB |
+| `DISK_THROUGHPUT` | *(gp3's 125)* | all | Root volume throughput in MiB/s (125–750) — see [Faster downloads from S3](#faster-downloads-from-s3) |
+| `S3_MAX_CONCURRENT_REQUESTS` | *(the CLI's 10)* | all | Requests the instance's AWS CLI makes to S3 at once, for the model download and any results upload |
 | `EC2_NAME` | `Alpaca` | all | `Name` tag of the instance (overridden per target in a benchmark) |
 | `MAX_LIFETIME_HOURS` | `2` | all | Written to the instance's `ALPACA_END_TIME` tag |
 | `SSH_MAX_RETRIES` | `60` | all | SSM registration and SSH-over-SSM attempts, three seconds apart |
@@ -173,6 +176,38 @@ If neither `OASISLMF_VERSION` nor `OASISLMF_BRANCH` is set, the latest OasisLMF 
 PyPI is installed. `MAX_LIFETIME_HOURS` only records an end time on the instance tag; Alpaca
 itself terminates the instance when the run finishes, and nothing reaps an instance on that
 tag unless you run something in AWS that does.
+
+### Faster downloads from S3
+
+The instance's root volume is gp3, which on its own writes at 125 MiB/s. That limits how fast
+a model can be copied onto it from S3: about 13 minutes for a 100 GB model, whatever the
+instance type. Two optional settings speed that up, and leaving them out keeps everything
+as it was:
+
+* `DISK_THROUGHPUT` provisions the volume's throughput in MiB/s, from 125 to 750.
+* `S3_MAX_CONCURRENT_REQUESTS` sets how many requests the AWS CLI on the instance makes to
+  S3 at once (`aws configure set default.s3.max_concurrent_requests`), for every `aws s3`
+  transfer there: the model download and, if `RESULT_DIRECTORY` is in S3, the results upload.
+  The CLI's default is 10.
+
+For example:
+
+```json
+"DISK_THROUGHPUT": 500,
+"S3_MAX_CONCURRENT_REQUESTS": 32
+```
+
+A value outside gp3's limits is rejected as the config loads, before anything is created in
+AWS. The instance type has an EBS bandwidth limit of its own (see each type's Amazon EBS
+specifications in [Amazon EC2 instance type specifications](https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-type-specifications.html)),
+and smaller types can only exceed their baseline for a limited time, so throughput beyond
+what the instance can take is paid for but not used. Throughput above gp3's free
+125 MiB/s is charged per second while the instance runs; see
+[Amazon EBS pricing](https://aws.amazon.com/ebs/pricing/).
+
+A benchmark's reported time is the model run's own, so a faster download doesn't change it.
+`DISK_THROUGHPUT` still can, since the model reads its files from the same volume, so the
+benchmark's [like-for-like check](#like-for-like-check) flags runs where it differs.
 
 ## Running a model
 
@@ -589,6 +624,7 @@ A timing difference only means something if the runs were set up the same way. E
 writes a `manifest.json` next to its results recording:
 
 * the instance type, AMI and region,
+* the root volume's throughput (`DISK_THROUGHPUT`, or gp3's free 125 MiB/s when it isn't set),
 * whether it ran on its own instance or a shared one (`TESTS_PER_INSTANCE`),
 * SHA-256 checksums of the `oasislmf.json` it ran and of the analysis and model settings that
   file points to, taken on the instance just before the model runs. A file that doesn't exist
